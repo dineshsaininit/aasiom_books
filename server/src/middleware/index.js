@@ -2,11 +2,14 @@ import { HttpError, unauthorized } from '../utils/httpError.js';
 import { verifyToken } from '../services/auth.service.js';
 
 /** Resolves the Bearer token into req.user */
-export const requireAuth = (repos) => (req, _res, next) => {
+export const requireAuth = (repos) => async (req, _res, next) => {
   const h = req.headers.authorization || '';
   if (!h.startsWith('Bearer ')) throw unauthorized();
-  const user = repos.users.byId(verifyToken(h.slice(7)));
+  const claims = verifyToken(h.slice(7));
+  const user = await repos.users.byId(claims.sub);
+  if (user && claims.version !== user.session_version) throw unauthorized('Sign in again');
   if (!user) throw unauthorized('Account no longer exists');
+  _res.setHeader('Cache-Control', 'no-store');
   req.user = user;
   next();
 };
@@ -14,6 +17,9 @@ export const requireAuth = (repos) => (req, _res, next) => {
 export function securityHeaders(_req, res, next) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'");
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   next();

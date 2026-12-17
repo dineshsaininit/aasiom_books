@@ -36,7 +36,7 @@ const IMPORT_TARGETS = {
   customers: { label: 'Customers', col: 'contacts', type: 'customer', sample: 'Display Name,First Name,Last Name,Company Name,Email,Work Phone,Mobile,GSTIN,PAN,Currency,Payment Terms,Opening Balance,Billing Address,Billing City,Billing State,Billing Zip,Billing Country,Remarks\nAcme Traders,Ravi,Kumar,Acme Traders Pvt Ltd,ravi@acme.in,080-1234567,9876543210,29ABCDE1234F1Z5,ABCDE1234F,INR,30,0,12 MG Road,Bengaluru,Karnataka,560001,India,Preferred customer' },
   vendors: { label: 'Vendors', col: 'contacts', type: 'vendor', sample: 'Display Name,First Name,Last Name,Company Name,Email,Work Phone,Mobile,GSTIN,PAN,Currency,Payment Terms,Opening Balance,Billing Address,Billing City,Billing State,Billing Zip,Billing Country,Remarks\nCloudHost Pro,Sam,Lee,CloudHost Pro,billing@cloudhost.com,,,,,INR,15,0,,Mumbai,Maharashtra,400001,India,' },
   items: { label: 'Items', col: 'items', sample: 'Item Name,Type,SKU,Unit,Selling Price,Cost Price,Tax %,Opening Stock,Reorder Level,Description\nPremium Widget,goods,PW-100,pcs,1500,900,18,120,25,Best seller\nWebsite Design,service,,hr,45000,0,18,,,One-off project' },
-  expenses: { label: 'Expenses', col: 'expenses', sample: 'Date,Amount,Category,Tax %,Vendor,Paid From,Notes\n2026-04-05,1200,Office Supplies,18,Office Depot,Cash in Hand,Printer paper' },
+  expenses: { label: 'Expenses', col: 'expenses', sample: 'Date,Amount,Category,Tax %,Vendor,Paid From,Payment Method,Reference,Notes\n2026-04-05,1200,Office Supplies,18,Office Depot,Cash in Hand,Cash,RCPT-1,Printer paper' },
 };
 const CONTACT_FIELDS = [
   { k: 'name', l: 'Display Name', req: 1, al: ['displayname', 'name', 'contactname', 'fullname', 'customername', 'vendorname'] },
@@ -50,7 +50,7 @@ const CONTACT_FIELDS = [
   { k: 'remarks', l: 'Remarks', al: ['remarks', 'notes', 'note', 'comments'] },
 ];
 const ITEM_FIELDS = [{ k: 'name', l: 'Item Name', req: 1, al: ['itemname', 'name', 'product', 'productname'] }, { k: 'type', l: 'Type (goods/service)', al: ['type', 'producttype', 'itemtype'] }, { k: 'sku', l: 'SKU', al: ['sku', 'code', 'itemcode'] }, { k: 'unit', l: 'Unit', al: ['unit', 'usageunit', 'uom'] }, { k: 'rate', l: 'Selling Price', al: ['sellingprice', 'rate', 'price', 'saleprice'] }, { k: 'cost', l: 'Cost Price', al: ['costprice', 'purchaserate', 'purchaseprice', 'cost'] }, { k: 'tax', l: 'Tax %', al: ['tax', 'taxpercentage', 'gst', 'taxrate'] }, { k: 'opening', l: 'Opening Stock', al: ['openingstock', 'stock', 'quantity', 'qty'] }, { k: 'reorder', l: 'Reorder Level', al: ['reorderlevel', 'reorder'] }, { k: 'desc', l: 'Description', al: ['description', 'desc'] }];
-const EXPENSE_FIELDS = [{ k: 'date', l: 'Date', req: 1, al: ['date', 'expensedate'] }, { k: 'amount', l: 'Amount', req: 1, al: ['amount', 'total', 'expenseamount'] }, { k: 'category', l: 'Category', al: ['category', 'expenseaccount', 'account'] }, { k: 'taxRate', l: 'Tax %', al: ['tax', 'taxpercentage', 'gst'] }, { k: 'vendor', l: 'Vendor', al: ['vendor', 'vendorname', 'paidto'] }, { k: 'bank', l: 'Paid From', al: ['paidfrom', 'paidthrough', 'account', 'bank'] }, { k: 'note', l: 'Notes', al: ['notes', 'description', 'note', 'reference'] }];
+const EXPENSE_FIELDS = [{ k: 'date', l: 'Date', req: 1, al: ['date', 'expensedate'] }, { k: 'amount', l: 'Amount', req: 1, al: ['amount', 'total', 'expenseamount'] }, { k: 'category', l: 'Category', al: ['category', 'expenseaccount', 'account'] }, { k: 'taxRate', l: 'Tax %', al: ['tax', 'taxpercentage', 'gst'] }, { k: 'vendor', l: 'Vendor', al: ['vendor', 'vendorname', 'paidto'] }, { k: 'bank', l: 'Paid From', al: ['paidfrom', 'paidthrough', 'account', 'bank'] }, { k:'mode',l:'Payment Method',al:['paymentmethod','mode','paymentmode'] }, { k:'ref',l:'Reference',al:['reference','ref','utr'] }, { k: 'note', l: 'Notes', al: ['notes', 'description', 'note', 'reference'] }];
 const fieldsOf = t => t === 'items' ? ITEM_FIELDS : t === 'expenses' ? EXPENSE_FIELDS : CONTACT_FIELDS;
 
 /* map a parsed row -> record (or {error}) */
@@ -74,8 +74,11 @@ function buildRecord(target, get) {
   const date = toDate(get('date')), amount = num(get('amount'));
   if (!date) return { error: `Invalid date “${get('date')}”` }; if (!amount) return { error: 'Amount is missing or zero' };
   const cat = get('category').toLowerCase(), acc = expenseAccounts().find(a => a.name.toLowerCase() === cat || a.code === cat) || { code: '6990' };
-  const bank = DB.d.banks.find(b => b.name.toLowerCase() === get('bank').toLowerCase()) || DB.d.banks[0], ven = DB.d.contacts.find(v => v.type === 'vendor' && v.name.toLowerCase() === get('vendor').toLowerCase());
-  return { rec: { date, amount, category: acc.code, taxRate: num(get('taxRate')), bank: bank.id, contactId: ven ? ven.id : '', note: get('note') } };
+  const bank = DB.d.banks.find(b => b.name.toLowerCase() === get('bank').toLowerCase()), ven = DB.d.contacts.find(v => v.type === 'vendor' && v.name.toLowerCase() === get('vendor').toLowerCase());
+  const mode = paymentMethods.find(x=>x.toLowerCase()===get('mode').trim().toLowerCase());
+  if (amount<=0 || Math.abs(amount*100-Math.round(amount*100))>0.000001) return {error:'Use a positive amount with at most two decimals'};
+  if (!bank || !mode || !compatibleAccount(mode,bank)) return {error:'Check Paid From account and Payment Method'};
+  return { rec: { date, amount, mode, ref:get('ref'), category: acc.code, taxRate: num(get('taxRate')), bank: bank.id, contactId: ven ? ven.id : '', note: get('note') } };
 }
 const dupKey = (target, r) => target === 'items' ? (r.name || '').toLowerCase() : target === 'expenses' ? [r.date, r.amount, r.note].join('|') : (r.email || r.name || '').toLowerCase();
 const existingFor = (target, key) => { const T = IMPORT_TARGETS[target]; return DB.d[T.col].find(x => (T.type ? x.type === T.type : true) && (target === 'items' ? (x.name || '').toLowerCase() === key : target === 'expenses' ? [x.date, x.amount, x.note].join('|') === key : ((x.email || '').toLowerCase() === key || (x.name || '').toLowerCase() === key))); };

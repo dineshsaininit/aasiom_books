@@ -1,15 +1,21 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import pg from 'pg';
 import { createApp } from '../src/app.js';
+import { migratePg } from '../src/db/pg/migrate.js';
 import { today, addMonths } from '../src/utils/dates.js';
 
+import { testUrl as url } from './test-db.js';
+const pool = new pg.Pool({ connectionString: url, max: 4 });
 let server, base, ctx;
 before(async () => {
-  ctx = createApp({ dbFile: ':memory:' });
+  const c = await pool.connect();
+  try { await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;'); await migratePg(c); } finally { c.release(); }
+  ctx = createApp({ pool });
   await new Promise((r) => { server = ctx.app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => { server.close(); ctx.db.close(); });
+after(async () => { server.close(); await pool.end(); });
 
 async function call(method, path, { token, body } = {}) {
   const res = await fetch(base + path, {
@@ -45,7 +51,7 @@ test('workspace lifecycle, delta sync and bootstrap round-trip', async () => {
   const { token } = await register('sync@example.com');
   const ws = (await call('POST', '/api/workspaces', { token, body: { id: 'ws1', name: 'Shop', currency: 'USD', settings: { seq: { invoice: 1 } } } })).body;
   assert.equal(ws.id, 'ws1');
-  const inv = { id: 'i1', number: 'INV-0001', contactId: 'c1', date: today(), lines: [{ name: 'x', qty: 1, rate: 10 }] };
+  const inv = { id: 'i1', number: 'INV-0001', contactId: 'c1', date: today(), status: 'draft', lines: [{ name: 'x', qty: 1, rate: 10 }] };
   const r = await call('POST', '/api/workspaces/ws1/sync', { token, body: {
     workspace: { settings: { seq: { invoice: 2 } } },
     upserts: { contacts: [{ id: 'c1', name: 'Acme', type: 'customer' }], invoices: [inv] },
@@ -136,6 +142,7 @@ test('password change requires the current password', async () => {
   const { token } = await register('pw@example.com');
   assert.equal((await call('PATCH', '/api/auth/account', { token, body: { currentPassword: 'nope', newPassword: 'anotherpass1' } })).status, 401);
   assert.equal((await call('PATCH', '/api/auth/account', { token, body: { currentPassword: 'supersecret1', newPassword: 'anotherpass1' } })).status, 200);
+  assert.equal((await call('GET', '/api/auth/me', { token })).status, 401);
   assert.equal((await call('POST', '/api/auth/login', { body: { email: 'pw@example.com', password: 'anotherpass1' } })).status, 200);
 });
 
@@ -147,7 +154,8 @@ test('new document collections, credit-note refunds and recurring bills', async 
     salesorders: [doc('so1', 'SO-0001')], challans: [doc('dc1', 'DC-0001')], creditnotes: [doc('cn1', 'CN-0001')],
     purchaseorders: [doc('po1', 'PO-0001')], vendorcredits: [doc('vc1', 'VC-0001')],
     pricelists: [{ id: 'pl1', name: 'Wholesale', type: 'sales' }], adjustments: [{ id: 'a1', date: today(), itemId: 'i1', qty: -2 }],
-    payments: [{ id: 'p1', docId: 'cn1', amount: 2, date: today(), kind: 'refund' }],
+    banks: [{ id: 'bk1', name: 'Main bank' }],
+    payments: [{ id: 'p1', docId: 'cn1', amount: 2, date: today(), kind: 'refund', bank: 'bk1' }],
     recurring: [{ id: 'rb', kind: 'bill', name: 'Rent', freq: 'monthly', next: addMonths(today(), -1), status: 'active', tpl: { contactId: 'c1', lines: [{ name: 'Rent', qty: 1, rate: 100 }] } }],
   } } });
   assert.equal(r.status, 200);
@@ -159,16 +167,45 @@ test('new document collections, credit-note refunds and recurring bills', async 
 test('file attachments: upload, list, download, limits, isolation', async () => {
   const a = await register('files-a@example.com'), b = await register('files-b@example.com');
   await call('POST', '/api/workspaces', { token: a.token, body: { id: 'wsF', name: 'F' } });
+  await call('POST','/api/workspaces/wsF/sync',{token:a.token,body:{upserts:{contacts:[
+    {id:'c1',name:'Contact',type:'customer'},{id:'c9',name:'Buyer',type:'customer'}]}}});
   const data = Buffer.from('hello world').toString('base64');
   const up = await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: 'note.txt', mime: 'text/plain', data, ownerType: 'contact', ownerId: 'c1' } });
   assert.equal(up.status, 201); assert.equal(up.body.size, 11);
   assert.equal((await call('GET', '/api/workspaces/wsF/files?ownerId=c1', { token: a.token })).body.length, 1);
   const dl = await fetch(`${base}/api/workspaces/wsF/files/${up.body.id}`, { headers: { authorization: `Bearer ${a.token}` } });
   assert.equal(await dl.text(), 'hello world');
-  assert.equal((await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: 'cust.pdf', data, ownerType: 'customer', ownerId: 'c9' } })).status, 201);
+  assert.equal((await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: 'cust.txt', data, ownerType: 'customer', ownerId: 'c9' } })).status, 201);
   assert.equal((await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: 'evil.exe', data } })).status, 400);
   assert.equal((await call('GET', `/api/workspaces/wsF/files/${up.body.id}`, { token: b.token })).status, 404);
   for (let i = 0; i < 9; i++) await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: `f${i}.txt`, data, ownerType: 'contact', ownerId: 'c1' } });
   assert.equal((await call('POST', '/api/workspaces/wsF/files', { token: a.token, body: { name: 'one-too-many.txt', data, ownerType: 'contact', ownerId: 'c1' } })).status, 400);
   assert.equal((await call('DELETE', `/api/workspaces/wsF/files/${up.body.id}`, { token: a.token })).status, 204);
+});
+
+test('sync retries replay once and stale edits cannot overwrite another device', async()=>{
+  const {token}=await register('revision@example.com');
+  const path='/api/workspaces/concurrency';
+  await call('POST','/api/workspaces',{token,body:{id:'concurrency',name:'Original'}});
+  const save=body=>call('POST',path+'/sync',{token,body});
+  const change={expectedRevision:0,commandId:'phone',workspace:{name:'New name'}};
+  const results=await Promise.all([save(change),save(change)]);
+  assert.deepEqual(results.map(r=>r.body.revision),[1,1]);
+  assert.equal(results.filter(r=>r.body.replayed).length,1);
+  assert.equal((await save({...change,commandId:'tablet'})).status,409);
+  assert.equal((await save({...change,workspace:{name:'Wrong'}})).status,409);
+  assert.equal((await call('GET',path,{token})).body.name,'New name');
+});
+
+test('attachments check contents and ownership and enforce quotas under concurrency',async()=>{
+  const {token}=await register('quota@example.com');
+  const path='/api/workspaces/quotas';
+  await call('POST','/api/workspaces',{token,body:{id:'quotas',name:'Quota'}});
+  const upload=(name='data.txt')=>call('POST',path+'/files',{token,body:{name,data:'YWJj',ownerType:'customer',ownerId:'buyer'}});
+  assert.equal((await upload()).status,400);
+  await call('POST',path+'/sync',{token,body:{upserts:{contacts:[{id:'buyer',name:'Buyer',type:'customer'}]}}});
+  assert.equal((await upload('fake.pdf')).status,400);
+  const results=await Promise.all(Array.from({length:12},()=>upload()));
+  assert.equal(results.filter(r=>r.status===201).length,10);
+  assert.equal(results.filter(r=>r.status===400).length,2);
 });

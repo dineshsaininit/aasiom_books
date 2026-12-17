@@ -21,13 +21,22 @@ function emptyStateHTML(c) {
 }
 function listShell(id) {
   const c = Lists[id](), st = LS[id] = LS[id] || { q: '', tab: 'all', sort: null }, all = c.rows();
-  if (c.emptyState && !all.length) return emptyStateHTML(c);
+  if (c.emptyState && !all.length) return (['payments','paymentsmade'].includes(id) ? c.actions : '') + emptyStateHTML(c);
+  const modes = ['expenses','payments','paymentsmade'].includes(id) ?
+    `<select class="inp" aria-label="Filter by payment method" data-mode-filter="${id}" style="width:auto;max-width:100%"><option value="">All payment methods</option>${opts([...paymentMethods,'Unspecified'],st.mode)}</select>` : '';
   const tabs = c.tabs ? `<div class="tabs">${c.tabs.map(t => `<div class="tab ${st.tab === t[0] ? 'on' : ''}" data-act="tab" data-l="${id}" data-k="${t[0]}">${t[1]}<span class="n">${t[0] === 'all' ? all.length : all.filter(t[2]).length}</span></div>`).join('')}</div>` : '';
-  return `${pageH(c.title, c.sub, `${c.actions || ''}${c.addLabel ? `<button class="btn primary" data-act="${c.add}" ${c.addData || ''}>${ic('plus')} ${c.addLabel}</button>` : ''}`)}${c.top || ''}<div class="card page-in"><div class="toolbar">${tabs}<div class="sp"></div><div class="searchbox">${ic('search', 16)}<input class="inp" data-search="${id}" placeholder="Search…" value="${esc(st.q)}"></div><button class="btn sm" data-act="export-list" data-l="${id}">${ic('download', 15)} CSV</button></div><div id="tbl">${listBody(id)}</div></div>`;
+  return `${pageH(c.title, c.sub, `${c.actions || ''}${c.addLabel ? `<button class="btn primary" data-act="${c.add}" ${c.addData || ''}>${ic('plus')} ${c.addLabel}</button>` : ''}`)}${c.top || ''}<div class="card page-in"><div class="toolbar">${tabs}${modes}<div class="sp"></div><div class="searchbox">${ic('search', 16)}<input class="inp" data-search="${id}" placeholder="Search…" value="${esc(st.q)}"></div><button class="btn sm" data-act="export-list" data-l="${id}">${ic('download', 15)} CSV</button></div><div id="tbl">${listBody(id)}</div></div>`;
 }
+document.addEventListener('change',event=>{
+  const id=event.target.dataset.modeFilter;
+  if (!id) return;
+  LS[id].mode=event.target.value;
+  $('#tbl').innerHTML=listBody(id);
+});
 function listRows(id) {
   const c = Lists[id](), st = LS[id]; let rows = c.rows();
   if (st.tab !== 'all' && c.tabs) { const t = c.tabs.find(t => t[0] === st.tab); if (t) rows = rows.filter(t[2]); }
+  if (st.mode) rows=rows.filter(r=>(r.mode||"Unspecified")===st.mode);
   if (st.q) { const q = st.q.toLowerCase(); rows = rows.filter(r => c.search(r).toLowerCase().includes(q)); }
   if (st.sort) { const col = c.cols.find(x => x.sort === st.sort.k); if (col) rows = [...rows].sort((a, b) => { const x = col.v(a), y = col.v(b); return (x > y ? 1 : x < y ? -1 : 0) * st.sort.dir; }); }
   return rows;
@@ -57,7 +66,12 @@ Pages.dashboard = () => {
   const byCust = {}; for (const i of DB.d.invoices) if (i.status !== 'draft' && i.status !== 'void' && i.date >= today().slice(0, 4) + '-01-01') byCust[i.contactId] = (byCust[i.contactId] || 0) + docTotals(i).total * (i.rate || 1);
   const tc = Object.entries(byCust).sort((a, b) => b[1] - a[1]).slice(0, 5), tmax = tc[0] ? tc[0][1] : 1;
   const acts = [...DB.d.invoices.filter(i => i.status !== 'draft').map(i => ({ d: i.date, c: i.created, t: `Invoice ${i.number} • ${contactName(i.contactId)}`, a: docTotals(i).total, k: 'in', i: 'receipt', cur: i.currency, to: 'invoices/' + i.id })),
-  ...DB.d.payments.map(p => { const doc = DB.find(p.kind === 'in' ? 'invoices' : 'bills', p.docId); return { d: p.date, c: p.created, t: `${p.kind === 'in' ? 'Payment received' : 'Paid bill'} • ${doc ? contactName(doc.contactId) : ''}`, a: p.amount, k: p.kind === 'in' ? 'in' : 'out', i: p.kind === 'in' ? 'inn' : 'out', cur: doc && doc.currency, to: doc ? (p.kind === 'in' ? 'invoices/' : 'bills/') + doc.id : 'payments' }; }),
+  ...DB.d.payments.filter(p=>!isAllocation(p)).map(p=>{
+    const doc=payDoc(p), incoming=['in','vrefund'].includes(p.kind);
+    return {d:p.date,c:p.created,t:(['refund','vrefund'].includes(p.kind)?'Refund':incoming?'Payment received':'Payment made')+' · '+contactName(doc?.contactId),
+      a:p.amount,k:incoming?'in':'out',i:incoming?'inn':'out',cur:doc?.currency,
+      to:doc?.id && ['in','out'].includes(p.kind)?(incoming?'invoices/':'bills/')+doc.id:['in','refund'].includes(p.kind)?'payments':'paymentsmade'};
+  }),
   ...DB.d.expenses.map(e => ({ d: e.date, c: e.created, t: `${accName(e.category)}${e.note ? ' • ' + e.note : ''}`, a: e.amount * (1 + (e.taxRate || 0) / 100), k: 'out', i: 'wallet', to: 'expenses' }))].sort((a, b) => (b.d + (b.c || 0)).localeCompare(a.d + (a.c || 0))).slice(0, 7);
   const goals = DB.d.goals.slice(0, 3), projs = DB.d.projects.filter(p => p.status === 'active').slice(0, 3);
   const fresh = !DB.d.invoices.length && !DB.d.expenses.length;
@@ -99,16 +113,59 @@ Act['new-item'] = () => formDrawer({ title: 'New item', fields: itemFields, onSa
 Act['edit-item'] = el => { const i = DB.find('items', el.dataset.id); formDrawer({ title: 'Edit item', fields: itemFields, values: i, onSave: v => { DB.update('items', i.id, v); toast('Saved'); } }); };
 
 /* ---------- EXPENSES ---------- */
-const expFields = () => [{ k: 'date', label: 'Date', type: 'date', def: today(), req: 1 }, { k: 'amount', label: 'Amount (before tax)', type: 'money', req: 1 }, { k: 'category', label: 'Category', type: 'select', opts: expOpts, def: '6990' }, { k: 'taxRate', label: 'Tax', type: 'select', opts: taxOpts, def: 0 }, { k: 'bank', label: 'Paid from', type: 'select', opts: bankOpts }, { k: 'contactId', label: 'Vendor', type: 'select', opts: contactOpts('vendor'), blank: 1 }, { k: 'projectId', label: 'Project', type: 'select', opts: projectOpts, blank: 1 }, { k: 'billable', label: 'Billable to customer', type: 'check' }, { k: 'note', label: 'Notes', type: 'textarea', span: 2 }];
+const paymentMethods = ['Cash', 'Card', 'UPI', 'Autopay', 'Bank Transfer', 'NEFT', 'RTGS', 'IMPS', 'Cheque', 'Demand Draft', 'Wallet', 'Other'];
+const paymentFields = (label, recurring = false) => [
+  { k:'mode', label:'Payment method', type:'select', opts:paymentMethods, blank:true, req:1, payment:true },
+  { k:'bank', label, type:'select', opts:bankOpts, req:1 },
+  { k:'ref', label:recurring ? 'Mandate or standing reference' : 'Payment reference', ph:'UTR, receipt or reference ID', span:2 }
+];
+function compatibleAccount(mode, b) {
+  if (!mode || mode === 'Other') return true;
+  if (mode === 'Cash') return b.type === 'cash';
+  if (mode === 'Wallet') return b.type === 'wallet';
+  if (['UPI','Card','Autopay'].includes(mode)) return ['bank','card','wallet'].includes(b.type || 'bank');
+  return !b.type || b.type === 'bank';
+}
+function bindPayment(ov, values) {
+  const mode = $('[name=mode]',ov), account = $('[name=bank]',ov);
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'btn sm'; add.textContent = '+ Add account';
+  const hint = document.createElement('div');
+  hint.className = 'sm muted sp'; hint.setAttribute('aria-live','polite');
+  const row = document.createElement('div');
+  row.className = 'row s2'; row.append(hint,add);
+  account.closest('label').after(row);
+  const refresh = preferred => {
+    const options = DB.d.banks.filter(b => compatibleAccount(mode.value,b));
+    const selected = options.find(b=>b.id===preferred) || (options.length===1 ? options[0] : null);
+    account.innerHTML = '<option value="">Select an account</option>' + opts(options.map(b=>[b.id,b.name]),selected?.id);
+    account.value = selected?.id || '';
+    hint.textContent = (!options.length ? 'Add a compatible account. ' : '') +
+      (mode.value==='Autopay' ? 'Records a completed debit only. No mandate or transfer is created.' :
+       mode.value==='Card' ? 'Choose the linked bank or credit card. Never enter card numbers or CVV.' :
+       mode.value==='UPI' ? 'Choose the linked account. Use the UTR as the reference.' :
+       'Choose the account where the money moved.');
+  };
+  if (!values.id && !values.mode && values.bank && DB.find('banks',values.bank)?.type==='cash') mode.value='Cash';
+  if (values.mode && !paymentMethods.includes(values.mode)) mode.add(new Option(values.mode,values.mode,true,true));
+  mode.onchange = () => refresh(account.value);
+  refresh(values.bank);
+  add.onclick = () => {
+    const types=[['bank','Bank account'],['cash','Cash'],['card','Credit card'],['wallet','Wallet / UPI']]
+      .filter(([type])=>compatibleAccount(mode.value,{type}));
+    paymentAccountDrawer(null,types,refresh);
+  };
+}
+const expFields = () => [{ k: 'date', label: 'Date', type: 'date', def: today(), req: 1 }, { k: 'amount', label: 'Amount (before tax)', type: 'money', req: 1 }, { k: 'category', label: 'Category', type: 'select', opts: expOpts, def: '6990' }, { k: 'taxRate', label: 'Tax', type: 'select', opts: taxOpts, def: 0 }, ...paymentFields('Paid from'), { k: 'contactId', label: 'Vendor', type: 'select', opts: contactOpts('vendor'), blank: 1 }, { k: 'projectId', label: 'Project', type: 'select', opts: projectOpts, blank: 1 }, { k: 'billable', label: 'Billable to customer', type: 'check' }, { k: 'note', label: 'Notes', type: 'textarea', span: 2 }];
 const expTotal = e => (+e.amount || 0) * (1 + (+e.taxRate || 0) / 100);
 Lists.expenses = () => ({
-  title: 'Expenses', sub: 'Everything you spend — categorised and tracked', icon: 'wallet', add: 'new-expense', addLabel: 'Add expense', rows: () => [...DB.d.expenses].sort((a, b) => b.date.localeCompare(a.date)), onrow: 'edit-expense', search: e => [e.note, accName(e.category), contactName(e.contactId)].join(' '), empty: 'No expenses recorded',
+  title: 'Expenses', sub: 'Everything you spend — categorised and tracked', icon: 'wallet', add: 'new-expense', addLabel: 'Add expense', rows: () => [...DB.d.expenses].sort((a, b) => b.date.localeCompare(a.date)), onrow: 'edit-expense', search: e => [e.note,e.mode,e.ref,DB.find('banks',e.bank)?.name, accName(e.category), contactName(e.contactId)].join(' '), empty: 'No expenses recorded',
   tabs: [['all', 'All'], ['month', 'This month', e => monthKey(e.date) === monthKey(today())], ['bill', 'Billable', e => e.billable], ['rec', 'Recurring', e => e.fromRecurring]],
-  cols: [{ h: 'Date', sort: 'Date', v: e => e.date, f: e => fmtDate(e.date) }, { h: 'Category', sort: 'Category', v: e => accName(e.category), f: e => `<b>${esc(accName(e.category))}</b>${e.billable ? ' ' + badge('info', 'billable') : ''}` }, { h: 'Vendor', v: e => contactName(e.contactId), f: e => esc(contactName(e.contactId)) }, { h: 'Project', v: e => (DB.find('projects', e.projectId) || {}).name || '', f: e => esc((DB.find('projects', e.projectId) || {}).name || '—') }, { h: 'Paid from', v: e => (DB.find('banks', e.bank) || {}).name, f: e => esc((DB.find('banks', e.bank) || {}).name || '—') }, { h: 'Note', v: e => e.note || '', f: e => `<span class="muted">${esc(e.note || '')}</span>` }, { h: 'Amount', r: 1, sort: 'Amount', v: expTotal, f: e => `<b>${money(expTotal(e))}</b>` }, { h: '', f: e => rowBtns('edit-expense', 'expenses', e.id) }],
-  foot: rows => `<tr><td colspan="6">Total</td><td class="r num">${money(sum(rows, expTotal))}</td><td></td></tr>`,
+  cols: [{ h: 'Date', sort: 'Date', v: e => e.date, f: e => fmtDate(e.date) }, { h: 'Category', sort: 'Category', v: e => accName(e.category), f: e => `<b>${esc(accName(e.category))}</b>${e.billable ? ' ' + badge('info', 'billable') : ''}` }, { h: 'Vendor', v: e => contactName(e.contactId), f: e => esc(contactName(e.contactId)) }, { h: 'Project', v: e => (DB.find('projects', e.projectId) || {}).name || '', f: e => esc((DB.find('projects', e.projectId) || {}).name || '—') }, { h:'Payment method',sort:'Method',v:e=>e.mode||'',f:e=>esc(e.mode||'Unspecified') }, { h:'Reference',v:e=>e.ref||'',f:e=>esc(e.ref||'—') }, { h: 'Paid from', v: e => (DB.find('banks', e.bank) || {}).name, f: e => esc((DB.find('banks', e.bank) || {}).name || '—') }, { h: 'Note', v: e => e.note || '', f: e => `<span class="muted">${esc(e.note || '')}</span>` }, { h: 'Amount', r: 1, sort: 'Amount', v: expTotal, f: e => `<b>${money(expTotal(e))}</b>` }, { h: '', f: e => rowBtns('edit-expense', 'expenses', e.id) }],
+  foot: rows => `<tr><td colspan="8">Total</td><td class="r num">${money(sum(rows, expTotal))}</td><td></td></tr>`,
 });
 Pages.expenses = () => listPage('expenses');
-Act['new-expense'] = () => formDrawer({ title: 'Add expense', fields: expFields(), values: { bank: DB.d.banks[0] && DB.d.banks[0].id }, onSave: v => { if (isLocked(v.date)) return lockWarn() && false; DB.add('expenses', v); toast('Expense saved'); } });
+Act['new-expense'] = () => formDrawer({ title: 'Add expense', fields: expFields(), values: { bank: DB.d.banks[0] && DB.d.banks[0].id }, onSave: v => { if (isLocked(v.date)) return lockWarn() && false; DB.add('expenses', v); toast('Saving expense…'); } });
 Act['edit-expense'] = el => { const e = DB.find('expenses', el.dataset.id); formDrawer({ title: 'Edit expense', fields: expFields(), values: e, onSave: v => { DB.update('expenses', e.id, v); toast('Saved'); } }); };
 
 /* ---------- PAYMENTS ---------- */
@@ -118,15 +175,19 @@ function payDrawer(docId, kindHint) {
   const docOpts = k => openDocs(k).map(x => [x.id, `${x.number} — ${contactName(x.contactId)} (${money(balanceOf(x), x.currency)})`]);
   const sel = docId || (openDocs(kindOf)[0] || {}).id, doc = sel && (DB.find('invoices', sel) || DB.find('bills', sel));
   if (!sel) return toast(`No open ${kindOf === 'in' ? 'invoices' : 'bills'} to pay`, 'err');
-  const fields = [{ k: 'kind', label: 'Type', type: 'select', opts: [['in', 'Payment received (invoice)'], ['out', 'Payment made (bill)']], def: kindOf }, { k: 'docId', label: 'Document', type: 'select', opts: () => docOpts(kindOf), def: sel, span: 2 }, { k: 'amount', label: 'Amount', type: 'money', req: 1, def: doc ? balanceOf(doc) : 0 }, { k: 'date', label: 'Payment date', type: 'date', def: today() }, { k: 'bank', label: kindOf === 'in' ? 'Deposit to' : 'Paid from', type: 'select', opts: bankOpts }, { k: 'mode', label: 'Mode', type: 'select', opts: ['Bank Transfer', 'UPI', 'Cash', 'Cheque', 'Card', 'Other'] }, { k: 'ref', label: 'Reference #', span: 2 }];
+  const fields = [{ k: 'kind', label: 'Type', type: 'select', opts: [['in', 'Payment received (invoice)'], ['out', 'Payment made (bill)']], def: kindOf }, { k: 'docId', label: 'Document', type: 'select', opts: () => docOpts(kindOf), def: sel, span: 2 }, { k: 'amount', label: 'Amount', type: 'money', req: 1, def: doc ? balanceOf(doc) : 0 }, { k: 'date', label: 'Payment date', type: 'date', def: today(), req:1 }, { k: 'rate', label: 'Settlement rate (blank uses document rate)', def: '' }, ...paymentFields(kindOf === 'in' ? 'Deposit to' : 'Paid from')];
   const ov = formDrawer({ title: kindOf === 'in' ? 'Record payment received' : 'Record bill payment', fields, saveLabel: 'Save payment', onSave: v => {
-    const d = DB.find('invoices', v.docId) || DB.find('bills', v.docId); if (!d) return toast('Pick a document', 'err') && false; const before = balanceOf(d);
-    if (v.amount <= 0) return toast('Amount must be positive', 'err') && false;
+    const d = DB.find('invoices', v.docId) || DB.find('bills', v.docId); if (!d) { toast('Pick a document','err'); return false; } const before = balanceOf(d);
+    if (v.amount > before + .00001) { toast('Payment exceeds the outstanding balance','err'); return false; }
     DB.add('payments', { ...v, kind: DB.find('invoices', v.docId) ? 'in' : 'out' });
-    toast('Payment recorded'); if (v.amount >= before - .005) { confetti(); }
+    toast('Saving payment…');
   } });
   const k = $('[name=kind]', ov), dd = $('[name=docId]', ov);
-  k.onchange = () => { dd.innerHTML = opts(docOpts(k.value)); dd.onchange(); };
-  dd.onchange = () => { const x = DB.find('invoices', dd.value) || DB.find('bills', dd.value); if (x) $('[name=amount]', ov).value = balanceOf(x); };
+  k.onchange = () => { $('[name=bank]',ov).closest('label').querySelector('span').textContent = k.value === 'in' ? 'Deposit to *' : 'Paid from *'; dd.innerHTML = opts(docOpts(k.value)); dd.onchange(); };
+  dd.onchange = () => { const x = DB.find('invoices', dd.value) || DB.find('bills', dd.value); $('[name=amount]', ov).value = x ? balanceOf(x) : ''; };
 }
-Act['rec-pay'] = el => payDrawer(null, el.dataset.k);
+Act['rec-pay'] = el => {
+  const kind=el.dataset.k;
+  if(DB.ws.currency==='INR' && !DB.d[kind==='in'?'invoices':'bills'].some(d=>!['draft','void'].includes(d.status) && balanceOf(d)>0)) return allocatePayment(kind);
+  payDrawer(null,kind);
+};

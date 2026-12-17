@@ -20,7 +20,7 @@ function contactBalance(c) {
   const cr = DB.d[credits].filter(x => x.contactId === c.id && x.status !== 'draft' && x.status !== 'void');
   return { billed: sum(docs, d => docTotals(d).total * (d.rate || 1)), due: sum(docs, d => balanceOf(d) * (d.rate || 1)), n: docs.length, credits: sum(cr, x => creditBalance(x) * (x.rate || 1)) };
 }
-const hasTransactions = c => ['invoices', 'bills', 'quotes', 'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits'].some(col => DB.d[col].some(x => x.contactId === c.id && !x.isOpening)) || DB.d.expenses.some(e => e.contactId === c.id);
+const hasTransactions = c => DB.d.payments.some(p=>p.advance && p.contactId===c.id) || ['invoices', 'bills', 'quotes', 'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits'].some(col => DB.d[col].some(x => x.contactId === c.id && !x.isOpening)) || DB.d.expenses.some(e => e.contactId === c.id);
 
 /* ---------- list ---------- */
 const contactList = t => () => {
@@ -46,6 +46,7 @@ Act['open-contact'] = el => go('contact/' + el.dataset.id);
 Act['del-contact'] = async el => {
   const c = DB.find('contacts', el.dataset.id);
   if (hasTransactions(c)) return toast('This contact has transactions — mark it inactive instead', 'err');
+  if ([...DB.d.invoices,...DB.d.bills].some(x=>x.contactId===c.id && x.isOpening)) return toast('Cannot delete a contact with an opening entry','err');
   if (await confirmDlg(`Delete ${c.name}?`)) { DB.d.invoices = DB.d.invoices.filter(i => !(i.contactId === c.id && i.isOpening)); DB.d.bills = DB.d.bills.filter(i => !(i.contactId === c.id && i.isOpening)); DB.remove('contacts', c.id); toast('Contact deleted'); if (/^#\/contact\//.test(location.hash)) go(c.type === 'vendor' ? 'vendors' : 'customers'); }
 };
 Act['toggle-contact'] = el => { const c = DB.find('contacts', el.dataset.id); DB.update('contacts', c.id, { active: c.active === false }); toast(c.active === false ? 'Marked inactive' : 'Marked active'); };
@@ -65,7 +66,7 @@ function contactEditor(type, a, b) {
   if (!CE || CE.id !== (isNew ? 'new' : a) || CE.type !== type) {
     const base = { customerType: 'business', salutation: '', firstName: '', lastName: '', company: '', name: '', email: '', workCode: '+91', workPhone: '', mobileCode: '+91', mobile: '', language: 'English', pan: '', gstTreatment: '', gstin: '', placeOfSupply: '', taxPreference: 'taxable', exemptReason: '', currency: DB.ws.currency, openingBalance: '', termsKey: '15', termsCustom: 15, priceListId: '', website: '', remarks: '', active: true, billing: blankAddr(), shipping: blankAddr(), persons: [], custom: {}, tags: {} };
     const c = ex ? { ...base, ...JSON.parse(JSON.stringify(ex)) } : base;
-    if (ex) { c.billing = { ...blankAddr(), ...(c.billing || {}) }; c.shipping = { ...blankAddr(), ...(c.shipping || {}) }; if (!c.firstName && !c.lastName && c.name && c.customerType !== 'business') c.firstName = c.name; if (!c.termsKey) c.termsKey = String(c.terms ?? 15); if (!c.workPhone && c.phone) c.workPhone = c.phone; if (!c.gstin && c.taxId) c.gstin = c.taxId; const ob = DB.d[type === 'customer' ? 'invoices' : 'bills'].find(x => x.isOpening && x.contactId === ex.id); c.openingBalance = ob ? docTotals(ob).total : ''; }
+    if (ex) { c.billing = { ...blankAddr(), ...(c.billing || {}) }; c.shipping = { ...blankAddr(), ...(c.shipping || {}) }; if (!c.firstName && !c.lastName && c.name && c.customerType !== 'business') c.firstName = c.name; if (!c.termsKey) c.termsKey = String(c.terms ?? 15); if (!c.workPhone && c.phone) c.workPhone = c.phone; if (!c.gstin && c.taxId) c.gstin = c.taxId; const ob = DB.d[type === 'customer' ? 'invoices' : 'bills'].find(x => x.isOpening && x.contactId === ex.id); c.openingDate = ob?.date || today(); c.openingBalance = ob ? docTotals(ob).total : ''; }
     else if (!isINR()) c.workCode = c.mobileCode = '+1';
     CE = { type, id: isNew ? 'new' : a, isNew, c, tab: 'other' }; Attach.pending = [];
   }
@@ -85,13 +86,15 @@ function contactEditor(type, a, b) {
 }
 function ceBody() {
   const c = CE.c, type = CE.type, isC = type === 'customer';
+  const hasOpening = !CE.isNew && DB.d[isC ? 'invoices' : 'bills'].some(x => x.isOpening && x.contactId === CE.id);
+  const openingLock = hasOpening || (isC && API.production && DB.ws.companyId);
   if (CE.tab === 'other') return `
     ${isINR() ? zrow('GST Treatment', `<select class="zi" data-c="gstTreatment"><option value="">Select a GST treatment</option>${opts(GST_TREATMENTS, c.gstTreatment)}</select>`, { tip: 'Determines how GST applies to this contact.' }) + zrow('GSTIN / UIN', `<input class="zi" data-c="gstin" placeholder="e.g. 29ABCDE1234F1Z5" value="${esc(c.gstin)}" style="text-transform:uppercase"><div class="sm" id="gstin-msg"></div>`) + zrow('Place of Supply', `<select class="zi" data-c="placeOfSupply"><option value="">Select state</option>${opts(Object.entries(GST_STATES).map(([k, v]) => [v, `[${k}] - ${v}`]), c.placeOfSupply)}</select>`) + zrow('Tax Preference', `<label class="radio"><input type="radio" name="taxpref" data-c="taxPreference" value="taxable" ${c.taxPreference === 'taxable' ? 'checked' : ''}> Taxable</label><label class="radio"><input type="radio" name="taxpref" data-c="taxPreference" value="exempt" ${c.taxPreference === 'exempt' ? 'checked' : ''}> Tax Exempt</label>`) + (c.taxPreference === 'exempt' ? zrow('Exemption Reason', cin('exemptReason', 'placeholder="e.g. Export under LUT"'), { req: 1 }) : '')
       : zrow('Tax / VAT ID', cin('gstin'))}
     ${zrow('PAN', `<input class="zi" data-c="pan" value="${esc(c.pan)}" style="text-transform:uppercase" maxlength="10">`, { tip: '10-character Permanent Account Number.' })}
     ${zrow('Currency', csel('currency', Object.entries(CURRENCIES).map(([k, v]) => [k, `${k} - ${v[0]}`])))}
     ${zrow(isC ? 'Accounts Receivable' : 'Accounts Payable', `<select class="zi" data-c="account"><option value="${isC ? '1100' : '2000'}">${isC ? 'Accounts Receivable' : 'Accounts Payable'}</option></select>`, { tip: 'Ledger account these balances post to.' })}
-    ${zrow('Opening Balance', `<div class="phone"><span class="pre">${esc(c.currency)}</span><input data-c="openingBalance" type="number" step="any" value="${esc(c.openingBalance)}"></div><div class="sm muted" style="margin-top:4px">Amount ${isC ? 'owed to you' : 'you owe'} when you start using Aasiom Books. Creates a balance entry you can settle with payments.</div>`)}
+    ${zrow('Opening Balance', `<div class="phone"><span class="pre">${esc(c.currency)}</span><input data-c="openingBalance" type="number" step="0.01" min="0" ${openingLock ? 'disabled' : ''} value="${esc(c.openingBalance)}"></div><div class="sm muted" style="margin-top:4px">${hasOpening ? 'Existing opening entry is protected. Record payments separately.' : openingLock ? 'Customer openings require migration review in production.' : isC ? 'Amount owed to you on the opening date.' : 'Amount you owe on the opening date.'}</div><label>Opening date<input data-c="openingDate" type="date" max="${today()}" value="${esc(c.openingDate || today())}" ${openingLock ? 'disabled' : ''}></label>`)}
     ${isC ? zrow('Price List', `<select class="zi" data-c="priceListId"><option value="">Select Price List</option>${opts(() => DB.d.pricelists.filter(p => p.type === 'sales').map(p => [p.id, p.name]), c.priceListId)}</select>`, { tip: 'Item rates change automatically for this customer.' }) : ''}
     ${zrow('Payment Terms', `<div class="row" style="gap:10px"><select class="zi" data-c="termsKey">${opts(TERMS, c.termsKey)}</select>${c.termsKey === 'custom' ? `<input class="zi" style="width:110px" type="number" data-c="termsCustom" value="${esc(c.termsCustom)}"> <span class="muted">days</span>` : ''}</div>`)}
     ${zrow('Website', cin('website', 'placeholder="https://"'))}
@@ -132,8 +135,8 @@ function gstinHint() {
 function termsDays(c) { if (c.termsKey === 'custom') return +c.termsCustom || 0; if (c.termsKey === 'eom') return daysBetween(today(), dueFor({ termsKey: 'eom' }, today())); if (c.termsKey === 'eonm') return daysBetween(today(), dueFor({ termsKey: 'eonm' }, today())); return +c.termsKey || 0; }
 function upsertOpening(contact) {
   const col = contact.type === 'customer' ? 'invoices' : 'bills', amt = +contact.openingBalance || 0, ex = DB.d[col].find(x => x.isOpening && x.contactId === contact.id);
-  if (ex) { if (amt > 0) { ex.lines = [{ name: 'Opening balance', qty: 1, rate: amt, disc: 0, tax: 0 }]; ex.currency = contact.currency; DB.changed(true); } else DB.remove(col, ex.id); return; }
-  if (amt > 0) DB.add(col, { number: `OB-${contact.name.replace(/\W/g, '').slice(0, 6).toUpperCase() || 'X'}-${DB.d[col].filter(x => x.isOpening).length + 1}`, isOpening: true, contactId: contact.id, date: today(), due: today(), lines: [{ name: 'Opening balance', qty: 1, rate: amt, disc: 0, tax: 0 }], discount: 0, discType: '%', adj: 0, status: 'sent', rate: 1, currency: contact.currency, notes: 'Opening balance', tags: {} });
+  if (ex) return;
+  if (amt > 0) DB.add(col, { number: `OB-${contact.name.replace(/\W/g, '').slice(0, 6).toUpperCase() || 'X'}-${DB.d[col].filter(x => x.isOpening).length + 1}`, isOpening: true, contactId: contact.id, date: contact.openingDate, due: contact.openingDate, lines: [{ name: 'Opening balance', qty: 1, rate: amt, disc: 0, tax: 0 }], discount: 0, discType: '%', adj: 0, status: 'sent', rate: 1, currency: contact.currency, notes: 'Opening balance', tags: {} });
 }
 Act['ce-save'] = async () => {
   const c = CE.c, type = CE.type; c.name = (c.name || '').trim() || c.company || fullName(c);
@@ -142,10 +145,35 @@ Act['ce-save'] = async () => {
   if (isINR() && c.gstin && !GSTIN_RE.test(c.gstin)) return toast('GSTIN format is invalid', 'err');
   if (c.pan && !/^[A-Z]{5}\d{4}[A-Z]$/.test(c.pan)) return toast('PAN format is invalid (e.g. ABCDE1234F)', 'err');
   if (DB.d.contacts.some(x => x.type === type && x.name.toLowerCase() === c.name.toLowerCase() && x.id !== (CE.isNew ? null : CE.id))) return toast(`A ${type} named “${c.name}” already exists`, 'err');
+  const prior = !CE.isNew && DB.d[type === 'customer' ? 'invoices' : 'bills'].find(x => x.isOpening && x.contactId === CE.id);
+  c.openingDate ??= today();
+  if (prior && (prior.currency !== c.currency || prior.date !== c.openingDate || docTotals(prior).total !== Number(c.openingBalance))) return toast('Opening amount, date and currency are protected','err');
+  if (!prior && c.openingBalance) {
+    if (!/^\d+(?:\.\d{1,2})?$/.test(c.openingBalance) || !Number.isSafeInteger(Math.round(Number(c.openingBalance)*100))) return toast('Enter a non-negative amount with up to two decimals','err');
+    if (+c.openingBalance && type === 'customer' && API.production && DB.ws.companyId) return toast('Customer openings require migration review','err');
+    if (+c.openingBalance && c.currency !== DB.ws.currency) return toast('Opening balances require the workspace currency','err');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.openingDate) || !Number.isFinite(Date.parse(c.openingDate)) || new Date(c.openingDate).toISOString().slice(0,10) !== c.openingDate || c.openingDate > today()) return toast('Choose an opening date on or before today','err');
+  }
+  if (!prior && +c.openingBalance && DB.ws.companyId) {
+    const editor = CE, company = DB.ws.companyId, snapshot = JSON.stringify(c);
+    if (editor.checkingPeriod) return;
+    editor.checkingPeriod = true;
+    try {
+      const periods = await API.get('/ledger/companies/'+encodeURIComponent(company)+'/periods');
+      if (editor !== CE || company !== DB.ws.companyId || snapshot !== JSON.stringify(c)) return toast('Details changed. Save again.','err');
+      const allowed = periods.filter(p => !p.locked);
+      if (!allowed.some(p => p.start <= c.openingDate && p.end >= c.openingDate))
+        return toast('Choose an open fiscal period. ' + (allowed.map(p => p.start+' to '+p.end).join(', ') || 'No open periods available.'),'err');
+    } catch { return toast('Could not verify fiscal periods. Try again.','err'); }
+    finally { editor.checkingPeriod = false; }
+  }
   const rec = { ...c, type, terms: termsDays(c), phone: c.mobile || c.workPhone || '', address: addrText(c.billing), taxId: c.gstin || '', active: c.active !== false, openingBalance: +c.openingBalance || 0 };
   let saved; if (CE.isNew) { rec.id = uid(); saved = DB.add('contacts', rec); } else saved = DB.update('contacts', CE.id, rec);
   upsertOpening(saved); const files = Attach.pending.length; if (files) await Attach.flush(type, saved.id);
-  CE = null; toast(`${type === 'customer' ? 'Customer' : 'Vendor'} saved`); go('contact/' + saved.id);
+  CE = null;
+  await Sync.run();
+  if (Sync.status !== 'saved') return toast('Contact is not synced. Check the sync message.','err');
+  toast(`${type === 'customer' ? 'Customer' : 'Vendor'} saved`); go('contact/' + saved.id);
 };
 /* quick-add from inside a document */
 function quickContact(type) {
@@ -161,10 +189,11 @@ Pages.contact = id => {
   const c = DB.find('contacts', id); if (!c) return pageH('Not found', '');
   const isC = c.type === 'customer', route = isC ? 'customers' : 'vendors', b = contactBalance(c), main = isC ? ['quotes', 'salesorders', 'invoices', 'challans', 'creditnotes'] : ['purchaseorders', 'bills', 'vendorcredits'];
   const txs = main.flatMap(col => DB.d[col].filter(x => x.contactId === id).map(x => ({ ...x, _k: kindOfCol(col) }))).sort((a, b) => b.date.localeCompare(a.date));
-  const pays = DB.d.payments.filter(p => { const d = txs.find(x => x.id === p.docId); return !!d; });
-  const stmt = [...txs.filter(x => DOC[x._k].post && x.status !== 'draft' && x.status !== 'void').map(x => ({ d: x.date, t: `${DOC[x._k].label} ${x.number}`, dr: (['invoice', 'bill'].includes(x._k) ? docTotals(x).total : 0) * (x.rate || 1), cr: (['creditnote', 'vendorcredit'].includes(x._k) ? docTotals(x).total : 0) * (x.rate || 1) })), ...pays.filter(p => ['in', 'out'].includes(p.kind)).map(p => ({ d: p.date, t: 'Payment ' + (p.ref || ''), dr: 0, cr: p.amount })), ...pays.filter(p => ['refund', 'vrefund'].includes(p.kind)).map(p => ({ d: p.date, t: 'Refund', dr: p.amount, cr: 0 }))].sort((a, b) => a.d.localeCompare(b.d)); let run = 0; stmt.forEach(s => { run += s.dr - s.cr; s.bal = run; });
+  const pays = DB.d.payments.filter(p => p.advance || p.advanceId ? p.contactId===id && !isAllocation(p) : txs.some(x=>x.id===p.docId));
+  const stmt = [...txs.filter(x => DOC[x._k].post && x.status !== 'draft' && x.status !== 'void').map(x => ({ d: x.date, t: `${DOC[x._k].label} ${x.number}`, dr: (['invoice', 'bill'].includes(x._k) ? docTotals(x).total : 0) * (x.rate || 1), cr: (['creditnote', 'vendorcredit'].includes(x._k) ? docTotals(x).total : 0) * (x.rate || 1) })), ...pays.filter(p => ['in', 'out'].includes(p.kind)).map(p => ({ d: p.date, t: 'Payment ' + (p.ref || p.id), dr: 0, cr: p.amount })), ...pays.filter(p => ['refund', 'vrefund'].includes(p.kind)).map(p => ({ d: p.date, t: 'Refund', dr: p.amount, cr: 0 }))].sort((a, b) => a.d.localeCompare(b.d)); let run = 0; stmt.forEach(s => { run += s.dr - s.cr; s.bal = run; });
   const A = (a, t) => a && (a.address1 || a.city) ? `<div style="white-space:pre-line" class="muted">${esc(addrText(a))}</div>` : '<span class="muted">—</span>';
   return `${pageH(esc(c.name) + (c.active === false ? ' ' + badge('draft', 'inactive') : ''), `${isC ? 'Customer' : 'Vendor'}${c.company ? ' · ' + esc(c.company) : ''}${c.customerType === 'individual' ? ' · Individual' : ''}`, `<button class="btn" data-act="go" data-to="${route}">← Back</button><button class="btn" data-act="edit-contact" data-id="${id}">${ic('edit')} Edit</button><button class="btn primary" data-act="go" data-to="${isC ? 'invoices' : 'bills'}/new?c=${id}">${ic('plus')} New ${isC ? 'Invoice' : 'Bill'}</button><button class="btn" data-act="toggle-contact" data-id="${id}">${c.active === false ? 'Mark Active' : 'Mark Inactive'}</button><button class="btn danger" data-act="del-contact" data-id="${id}">${ic('trash')}</button>`)}
+  ${DB.d.payments.some(p=>p.advance && p.contactId===id) ? `<div class="card mt">Unapplied advances <b>${money(sum(DB.d.payments.filter(p=>p.advance && p.contactId===id),unusedAdvance))}</b> · <a href="#/${isC?'payments':'paymentsmade'}">View payments</a></div>` : ''}
   <div class="grid g4 stagger">${kpi(isC ? 'Receivables' : 'Payables', b.due, { icon: 'clock', color: 'var(--c4)' })}${kpi('Total ' + (isC ? 'billed' : 'purchased'), b.billed, { icon: 'receipt' })}${kpi('Unused credits', b.credits, { icon: 'repeat', color: 'var(--c2)' })}${kpi('Transactions', txs.length, { icon: 'list', fmt: 'int', color: 'var(--c3)' })}</div>
   <div class="grid g12 mt"><div><div class="card page-in"><h3>Contact details</h3><div class="list"><div><span class="muted">Primary contact</span><div class="sp"></div>${esc(fullName(c) || '—')}</div><div><span class="muted">Email</span><div class="sp"></div>${esc(c.email || '—')}</div><div><span class="muted">Work phone</span><div class="sp"></div>${esc(c.workPhone ? `${c.workCode || ''} ${c.workPhone}` : c.phone || '—')}</div><div><span class="muted">Mobile</span><div class="sp"></div>${esc(c.mobile ? `${c.mobileCode || ''} ${c.mobile}` : '—')}</div><div><span class="muted">${isINR() ? 'GSTIN' : 'Tax ID'}</span><div class="sp"></div>${esc(c.gstin || c.taxId || '—')}</div>${isINR() ? `<div><span class="muted">GST treatment</span><div class="sp"></div><span class="sm">${esc(c.gstTreatment || '—')}</span></div><div><span class="muted">Place of supply</span><div class="sp"></div>${esc(c.placeOfSupply || '—')}</div>` : ''}<div><span class="muted">PAN</span><div class="sp"></div>${esc(c.pan || '—')}</div><div><span class="muted">Currency</span><div class="sp"></div>${esc(c.currency || DB.ws.currency)}</div><div><span class="muted">Payment terms</span><div class="sp"></div>${esc((TERMS.find(t => t[0] === c.termsKey) || [0, `${c.terms ?? 15} days`])[1])}</div>${c.priceListId && DB.find('pricelists', c.priceListId) ? `<div><span class="muted">Price list</span><div class="sp"></div>${esc(DB.find('pricelists', c.priceListId).name)}</div>` : ''}<div><span class="muted">Language</span><div class="sp"></div>${esc(c.language || 'English')}</div></div></div>
   <div class="card mt page-in"><h3>Addresses</h3><b class="sm">Billing</b>${A(c.billing)}<div style="height:12px"></div><b class="sm">Shipping</b>${A(c.shipping)}</div>
