@@ -5,7 +5,7 @@ import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { migratePg } from '../src/db/pg/migrate.js';
 
-const url = process.env.TEST_DATABASE_URL || 'postgres://aasiom:aasiom_dev@127.0.0.1:5433/aasiom_test';
+import { testUrl as url } from './test-db.js';
 const pool = new pg.Pool({ connectionString: url, max: 4 });
 let server, base, token, ws;
 
@@ -98,7 +98,8 @@ test('P07: a recurring invoice whose dates all fall in a closed period posts not
 
 test('P14: a backup restores attached files with matching bytes and owner links', async () => {
   await call('POST', '/api/workspaces', { body: { id: 'ws-att', name: 'Attachments' } });
-  const bytes = 'invoice scan bytes';
+  await call('POST','/api/workspaces/ws-att/sync',{body:{upserts:{invoices:[inv({id:'inv-att'})]}}});
+  const bytes = '%PDF-1.4\n% invoice scan bytes\n%%EOF';
   const up = await call('POST', '/api/workspaces/ws-att/files', { body: { name: 'scan.pdf', mime: 'application/pdf', data: Buffer.from(bytes).toString('base64'), ownerType: 'invoice', ownerId: 'inv-att' } });
   assert.equal(up.status, 201);
   const exp = await call('GET', '/api/export');
@@ -120,4 +121,33 @@ test('P10: an expense without a valid bank account is rejected', async () => {
   assert.equal((await sync({ upserts: { expenses: [noBank] } })).status, 400);
   const withBank = { id: 'e-bank', date: '2026-04-10', amount: 100, category: '6990', bank: 'b1' };
   assert.equal((await sync({ upserts: { expenses: [withBank] } })).status, 200);
+});
+
+test('expense payment methods survive save and mismatched accounts are rejected',async()=>{
+  const expense={id:'mobile',date:'2026-04-14',amount:150,category:'6990',bank:'paybank',mode:'UPI',ref:'UTR-44'};
+  const result=await sync({upserts:{banks:[{id:'paybank',type:'bank',name:'Payments account'}],expenses:[expense]}});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal((await call('GET','/api/workspaces/'+ws+'/expenses/mobile')).body.ref,'UTR-44');
+  for (const mode of ['Cash','invalid']) assert.equal((await sync({upserts:{expenses:[{...expense,mode}]}})).status,400);
+});
+
+test('payments respect remaining amount and document direction', async ()=>{
+  const doc=inv({id:'partial',number:'PART-1'});
+  assert.equal((await sync({upserts:{invoices:[doc]}})).status,200);
+  const p={id:'receipt01',kind:'in',docId:'partial',date:'2026-04-20',bank:'paybank',amount:80,mode:'Card'};
+  const save=async r=>(await sync({upserts:{payments:[r]}})).status;
+  assert.equal(await save(p),200);
+  assert.equal(await save(p),200);
+  assert.equal(await save({...p,id:'receipt02',amount:21}),409);
+  assert.equal(await save({...p,id:'receipt03',kind:'out',amount:20}),400);
+  assert.equal(await save({...p,id:'receipt04',amount:20}),200);
+});
+
+test('accounts reject duplicate names, full numbers, invalid IFSC and negative cash',async()=>{
+  const save=async b=>(await sync({upserts:{banks:[{id:'profile',type:'bank',name:'Branch account',...b}]}})).status;
+  assert.equal(await save({name:' bank '}),409);
+  assert.equal(await save({number:'12345678'}),400);
+  assert.equal(await save({ifsc:'BAD'}),400);
+  assert.equal(await save({type:'cash',opening:-30,openDate:'2026-04-10'}),400);
+  assert.equal(await save({number:'0012',ifsc:'ABCD0123456',holder:'Example',branch:'Mock branch'}),200);
 });

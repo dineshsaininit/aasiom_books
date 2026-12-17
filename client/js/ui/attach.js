@@ -9,6 +9,8 @@ const Attach = {
   remove: fid => API.del(`${Attach.url()}/${fid}`),
   b64: f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('Could not read ' + f.name)); r.readAsDataURL(f); }),
   async upload(ownerType, ownerId, files) {
+    await Sync.run();
+    if (Sync.pending) { toast('Resolve pending changes before uploading','err'); return 0; }
     let ok = 0;
     for (const f of files) {
       if (f.size > Attach.MAX_BYTES) { toast(`${f.name} is larger than 10 MB`, 'err'); continue; }
@@ -26,7 +28,7 @@ const Attach = {
   box(ownerType, ownerId, { live } = {}) {
     return `<div class="attach" id="attach-box" data-type="${ownerType}" data-id="${ownerId}" ${live ? 'data-live="1"' : ''}>
       <label class="btn upload">${ic('upload', 16)} Upload File<input type="file" multiple hidden data-attach></label>
-      <div class="sm muted" style="margin-top:6px">You can upload a maximum of 10 files, 10MB each — or drop them here</div><div id="att-list" class="att-list"></div></div>`;
+      <div class="sm muted" style="margin-top:6px">PDF, PNG, JPEG, WebP, CSV or TXT · 10 files per record · 10 MB each</div><div id="att-list" class="att-list"></div></div>`;
   },
   async hydrate() {
     const box = $('#attach-box'); if (!box) return;

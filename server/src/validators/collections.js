@@ -4,7 +4,7 @@ import { isDate } from '../utils/dates.js';
 export const COLLECTIONS = [
   'contacts', 'items', 'quotes', 'invoices', 'bills', 'expenses', 'payments', 'banks',
   'txns', 'journals', 'projects', 'time', 'budgets', 'recurring', 'goals', 'coa',
-  'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits', 'pricelists', 'adjustments',
+  'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits', 'pricelists', 'adjustments', 'expenseReviews',
 ];
 export const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const MAX_RECORD_BYTES = 256 * 1024;
@@ -33,9 +33,20 @@ const rules = {
   vendorcredits: docRule,
   pricelists: (r) => (!isStr(r.name) || !r.name.trim() ? 'name is required' : !['sales', 'purchase'].includes(r.type) ? 'type must be sales or purchase' : null),
   adjustments: (r) => (!isDate(r.date) ? 'date must be YYYY-MM-DD' : !isStr(r.itemId) ? 'itemId is required' : !isNum(r.qty) ? 'qty must be a number' : null),
+  expenseReviews: () => 'scheduled reviews are created by the server',
   expenses: (r) => (!isDate(r.date) ? 'date must be YYYY-MM-DD' : !isNum(r.amount) ? 'amount must be a number' : null),
   payments: (r) => (!isStr(r.docId) ? 'docId is required' : !isNum(r.amount) || r.amount <= 0 ? 'amount must be > 0' : !isDate(r.date) ? 'date must be YYYY-MM-DD' : !['in', 'out', 'refund', 'vrefund'].includes(r.kind) ? 'invalid payment kind' : null),
-  banks: (r) => (!isStr(r.name) || !r.name.trim() ? 'name is required' : null),
+  banks: r => {
+    if (!isStr(r.name) || !r.name.trim()) return 'Account name required';
+    if (r.type && !['bank','cash','card','wallet'].includes(r.type)) return 'Invalid account type';
+    if (r.number && !/^[0-9]{4}$/.test(r.number)) return 'Use only the last four digits';
+    if (r.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(r.ifsc)) return 'Invalid IFSC format';
+    if (r.opening && (!isNum(r.opening) || !isDate(r.openDate) || !Number.isSafeInteger(Math.round(r.opening*100)) ||
+      Math.abs(r.opening*100-Math.round(r.opening*100))>.000001 || r.type==='cash' && r.opening<0)) return 'Invalid opening balance or date';
+    if (['name','holder','branch','institution','location','description'].some(k=>r[k] &&
+      (typeof r[k]!=='string' || /(?:[0-9][ -]?){13,19}/.test(r[k])))) return 'Use nicknames and omit complete card or account numbers';
+    return null;
+  },
   txns: (r) => (!isDate(r.date) ? 'date must be YYYY-MM-DD' : !isNum(r.amount) ? 'amount must be a number' : !['deposit', 'withdrawal', 'transfer'].includes(r.type) ? 'invalid type' : null),
   journals: (r) => (!isDate(r.date) ? 'date must be YYYY-MM-DD' : !Array.isArray(r.lines) || r.lines.length < 2 ? 'journal needs at least 2 lines' : balanced(r.lines) ? null : 'journal is not balanced'),
   projects: (r) => (!isStr(r.name) || !r.name.trim() ? 'name is required' : null),

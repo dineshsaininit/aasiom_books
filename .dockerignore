@@ -3,3 +3,12 @@ server/data
 .git
 .env
 *.log
+
+ops
+.qa
+*.dump
+*.bundle
+tests
+server/tests
+server/india-pilot.js
+.env.*

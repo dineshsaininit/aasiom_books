@@ -19,15 +19,15 @@ function verifyPassword(password, stored) {
 }
 
 export const publicUser = (u) => ({ id: u.id, email: u.email, name: u.name, created: u.created_at });
-export const signToken = (user) => jwt.sign({ sub: user.id }, config.jwtSecret, { expiresIn: config.tokenTtl });
+export const signToken = (user) => jwt.sign({ sub: user.id, version: user.session_version }, config.jwtSecret, { expiresIn: config.tokenTtl });
 export function verifyToken(token) {
-  try { return jwt.verify(token, config.jwtSecret).sub; } catch { throw unauthorized('Session expired — please sign in again'); }
+  try { return jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }); } catch { throw unauthorized('Session expired — please sign in again'); }
 }
 
 export function createAuthService(repos) {
   return {
     async register({ email, name, password }) {
-      if (!config.allowRegistration && (await repos.users.count()) > 0) throw forbidden('Registration is disabled on this server');
+      if (!config.allowRegistration) throw forbidden('Registration is disabled on this server');
       email = String(email || '').trim().toLowerCase(); name = String(name || '').trim();
       if (!EMAIL.test(email)) throw badRequest('Enter a valid email address');
       if (name.length < 1 || name.length > 80) throw badRequest('Name is required');
@@ -52,7 +52,8 @@ export function createAuthService(repos) {
         if (typeof newPassword !== 'string' || newPassword.length < 8) throw badRequest('New password must be at least 8 characters');
         hash = hashPassword(newPassword);
       }
-      await repos.users.update(userId, nm, hash);
+      const updated = await repos.users.update(userId, nm, hash, user.session_version);
+      if (!updated.rowCount) throw unauthorized('Account changed. Sign in again.');
       return publicUser(await repos.users.byId(userId));
     },
   };

@@ -49,9 +49,32 @@ Bus.on('sync', (s) => { const c = $('#sync-chip'); if (c) { c.className = 'sync-
 Bus.on('auth-expired', () => { API.token = null; toast('Session expired — signing you out', 'err'); setTimeout(() => location.reload(), 900); });
 Act['nav-toggle'] = el => { const g = el.dataset.g; navOpen.has(g) ? navOpen.delete(g) : navOpen.add(g); lsSet('aasiom_nav', JSON.stringify([...navOpen])); const grp = el.closest('.nav-grp'); grp.classList.toggle('open', navOpen.has(g)); };
 Act.logout = async () => { await DB.flush(); API.token = null; try { sessionStorage.removeItem('unlocked'); } catch (e) { /* ignore */ } location.reload(); };
-function tickTimer() { const t = DB.ws.timer, el = $('#timer-txt'); if (!t || !el) return; const s = Math.floor((Date.now() - t.start) / 1000); el.textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; }
+function tickTimer() { if (!DB.state || !DB.ws) return; const t = DB.ws.timer, el = $('#timer-txt'); if (!t || !el) return; const s = Math.floor((Date.now() - t.start) / 1000); el.textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; }
 setInterval(tickTimer, 1000);
 
+/* warning shown above every page: bank lines the ledger refused, each with a one-click fix where the record is editable */
+function unpostedCard(issues) {
+  const banks = DB.d.banks || [];
+  const seen = new Set(), rows = [];
+  for (const i of issues) {
+    const src = i.src || {}, rec = src.col && src.id ? DB.find(src.col, src.id) : null;
+    const missing = i.acc.slice(5);                              // strip "bank:"
+    const fixable = rec && (src.col === 'expenses' || src.col === 'payments' || src.col === 'txns');
+    const field = fixable ? (rec.bank === missing ? 'bank' : 'toBank') : null;
+    const key = `${src.col}:${src.id}:${field}`;
+    if (seen.has(key)) continue; seen.add(key);
+    const pick = fixable && banks.length
+      ? `<select class="sm">${banks.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>
+         <button class="btn sm" data-act="fix-bank" data-col="${esc(src.col)}" data-id="${esc(src.id)}" data-field="${field}">Use this bank</button>`
+      : '<span class="muted sm">Fix this on its own page</span>';
+    rows.push(`<li>${esc(i.date)} · ${esc(i.ref)} · ${esc(i.memo)} · ${esc(i.acc)} · Dr ${i.dr} / Cr ${i.cr} ${pick}</li>`);
+  }
+  return `<div class="card" role="alert" style="border-left:4px solid #d97706"><h3>${ic('alert')} ${issues.length} ledger line(s) not posted</h3><p class="sm">These point at a bank account that no longer exists in this workspace, so they are left out of the reports. Choose a bank to include them.</p><ul class="sm">${rows.slice(0, 20).join('')}</ul></div>`;
+}
+Act['fix-bank'] = el => {
+  const sel = el.parentElement.querySelector('select'); if (!sel || !sel.value) return;
+  DB.update(el.dataset.col, el.dataset.id, { [el.dataset.field]: sel.value });
+};
 let lastSig = '';
 function renderView(keep) {
   const r = curRoute = parseHash(), name = ALIAS[r.sec] && !Pages[r.sec] ? ALIAS[r.sec] : r.sec, view = $('#view'), sig = r.sec + '/' + r.args.join('/');
@@ -60,13 +83,22 @@ function renderView(keep) {
   let html; const sy = window.scrollY;
   try { html = (Pages[name] || (() => pageH('Page not found', 'That page does not exist.')))(...r.args); }
   catch (e) { console.error(e); html = `<div class="card"><h3>${ic('alert')} Something went wrong</h3><pre class="muted sm" style="white-space:pre-wrap">${esc(e.stack || e)}</pre></div>`; window.__errors = (window.__errors || []).concat(String(e.stack || e)); }
+  // bank lines that the ledger refuses to post are shown above every page, never hidden
+  let issues = [];
+  try { DB.ledger(); issues = typeof ledgerIssues !== 'undefined' ? ledgerIssues : []; } catch (e) { console.error(e); }
+  if (issues.length) html = unpostedCard(issues) + html;
   const same = keep && sig === lastSig; lastSig = sig;
   view.classList.toggle('noanim', !!same); view.innerHTML = html;
   stagger(view); if (!same) { animateCounters(view); window.scrollTo(0, 0); Attach.pending = same ? Attach.pending : (CE || ED ? Attach.pending : []); } else window.scrollTo(0, sy);
   AfterRender.forEach(f => { try { f(); } catch (e) { console.error(e); } });
   renderSide(); document.body.classList.remove('nav-open');
 }
-window.addEventListener('hashchange', () => { Overlay.closeAll(); renderView(); });
+document.addEventListener('keydown',e=>{
+  if (e.key==='Enter' && e.target.matches('[data-act][role=button]')) {
+    e.preventDefault(); e.target.click();
+  }
+});
+window.addEventListener('hashchange', () => { if (!DB.state || !DB.ws) return; Overlay.closeAll(); renderView(); });
 Bus.on('change', () => { renderTop(); renderView(true); });
 Bus.on('rerender', () => renderView(true));
 Bus.on('rerender-editor', () => renderView(true));
@@ -130,8 +162,13 @@ function welcome(done) {
   const el = document.createElement('div'); el.className = 'full';
   el.innerHTML = `<div class="welcome"><div class="logo">A</div><h1>Aasiom Books</h1><p class="muted" style="font-size:16px;margin-top:6px">Your personal accounting suite — invoices, expenses, banking, projects &amp; reports.</p>
   <div class="card"><div class="form-g"><label class="fld s2"><span>Name your first workspace</span><input id="w-name" value="My Business" autofocus></label><label class="fld"><span>Currency</span><select id="w-cur">${opts(Object.keys(CURRENCIES), 'INR')}</select></label><label class="fld"><span>Type</span><select id="w-kind">${opts([['business', 'Business'], ['freelance', 'Freelance'], ['personal', 'Personal finance']], 'business')}</select></label></div>
-  <div class="row mt"><button class="btn primary sp" id="w-demo">${ic('sparkles')} Start with sample data</button><button class="btn sp" id="w-empty">Start empty</button></div></div><p class="muted sm mt">You can create more workspaces later — one per business or project.</p></div>`;
+  <div class="row mt"><button class="btn primary sp" id="w-demo">${ic('sparkles')} Start with sample data</button><button class="btn sp" id="w-empty">Start empty</button></div></div><p class="muted sm mt">You can create more workspaces later — one per business or project.</p><button class="btn mt" data-act="shared-books">Shared companies &amp; invitations</button></div>`;
   document.body.appendChild(el);
+  if (API.production) {
+    $('#w-demo', el).hidden = true;
+    $('#w-demo', el).style.display = 'none';
+    $('#w-cur', el).disabled = true;
+  }
   const go2 = async demo => { const w = DB.addWorkspace({ name: $('#w-name', el).value.trim() || 'My Business', currency: $('#w-cur', el).value, kind: $('#w-kind', el).value, color: WS_COLORS[0] }); if (demo) seedDemo(w); await DB.flush(); el.remove(); done(); };
   $('#w-demo', el).onclick = () => go2(true); $('#w-empty', el).onclick = () => go2(false);
 }
@@ -147,7 +184,7 @@ function start() {
   });
 }
 async function load() {
-  try { DB.init(await API.get('/bootstrap')); }
+  try { API.production = (await API.get('/config')).production; DB.init(await API.get('/bootstrap')); }
   catch (e) {
     if (e.status === 401) { API.token = null; return authScreen(load); }
     document.body.insertAdjacentHTML('beforeend', `<div class="full"><div class="welcome"><div class="logo">!</div><h2>Cannot reach the server</h2><p class="muted">${esc(e.message)}</p><button class="btn primary mt" onclick="location.reload()">Retry</button></div></div>`); return;

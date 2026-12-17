@@ -18,7 +18,7 @@ services:
       - key: PGSSL
         value: "false"          # internal connection inside the Render region
       - key: ALLOW_REGISTRATION
-        value: "true"           # set to "false" after the owner account is created
+        value: "false"
 
 databases:
   - name: aasiom-db

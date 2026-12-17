@@ -21,6 +21,8 @@ function validate(input) {
   });
   const debits = lines.filter((l) => l.side === 'D').reduce((s, l) => s + l.amountMinor, 0);
   const credits = lines.filter((l) => l.side === 'C').reduce((s, l) => s + l.amountMinor, 0);
+  if (!Number.isSafeInteger(debits) || !Number.isSafeInteger(credits))
+    throw new LedgerError('INVALID_INPUT', 'journal totals exceed the supported range');
   if (debits !== credits) throw new LedgerError('UNBALANCED', `debits ${debits} do not equal credits ${credits}`);
   return { debits };
 }
@@ -41,24 +43,34 @@ function translate(e) {
  * Posts one balanced journal atomically. Idempotent on (companyId, idempotencyKey):
  * a replay with the same payload returns the original journal; a different payload is a conflict.
  */
-export async function postJournal(pool, input) {
+export function postingHash({entryDate, sourceType, sourceId, description='', reversesJournalId=null, lines}) {
+  const payload = JSON.stringify({entryDate,sourceType,sourceId,description,reversesJournalId,
+    lines:lines.map(l=>[l.accountId,l.side,l.amountMinor])});
+  return crypto.createHash('sha256').update(payload).digest('hex');
+}
+export async function postJournal(pool, input, opts = {}) {
   validate(input);
   const { companyId, actor, idempotencyKey, entryDate, sourceType, sourceId, description = '', lines, reversesJournalId = null } = input;
-  const canonical = JSON.stringify({ entryDate, sourceType, sourceId, description, reversesJournalId,
-    lines: lines.map((l) => [l.accountId, l.side, l.amountMinor]) });
-  const requestHash = crypto.createHash('sha256').update(canonical).digest('hex');
+  const requestHash = postingHash(input);
 
-  const client = await pool.connect();
+  // with opts.client the caller owns the transaction: this function neither begins, commits nor releases it
+  const outer = !!opts.client;
+  const client = outer ? opts.client : await pool.connect();
   try {
-    await client.query('BEGIN');
+    if (!outer) await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${companyId}:${idempotencyKey}`]);
     const prior = await client.query(
       'SELECT id, request_hash FROM journals WHERE company_id = $1 AND idempotency_key = $2', [companyId, idempotencyKey]);
     if (prior.rowCount) {
-      await client.query('ROLLBACK');
+      if (!outer) await client.query('ROLLBACK');
       if (prior.rows[0].request_hash !== requestHash)
         throw new LedgerError('IDEMPOTENCY_CONFLICT', 'this idempotency key was used with a different payload', 409);
       return { journalId: prior.rows[0].id, replayed: true };
+    }
+    if (reversesJournalId) {
+      await client.query('SELECT id FROM journals WHERE company_id=$1 AND id=$2 FOR UPDATE',[companyId,reversesJournalId]);
+      const priorReversal = await client.query('SELECT id FROM journals WHERE reverses_journal_id=$1',[reversesJournalId]);
+      if (priorReversal.rowCount) throw new LedgerError('ALREADY_REVERSED','Journal already reversed',409);
     }
     const accountIds = [...new Set(lines.map((l) => l.accountId))];
     const found = await client.query(
@@ -80,36 +92,37 @@ export async function postJournal(pool, input) {
     await client.query(
       'INSERT INTO audit_events (company_id, actor, action, ref, detail) VALUES ($1,$2,$3,$4,$5)',
       [companyId, actor, 'journal.posted', journalId, JSON.stringify({ sourceType, sourceId })]);
-    await client.query('COMMIT');
+    if (!outer) await client.query('COMMIT');
     return { journalId, replayed: false };
   } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
+    if (!outer) await client.query('ROLLBACK').catch(() => {});
     if (e instanceof LedgerError) throw e;
     throw translate(e);
   } finally {
-    client.release();
+    if (!outer) client.release();
   }
 }
 
 /** Corrects a posted journal by posting its exact mirror image, linked to the original. */
-export async function reverseJournal(pool, { companyId, actor, journalId, idempotencyKey, entryDate }) {
-  const j = await pool.query('SELECT description, source_type, source_id FROM journals WHERE id = $1 AND company_id = $2', [journalId, companyId]);
+export async function reverseJournal(pool, { companyId, actor, journalId, idempotencyKey, entryDate }, opts = {}) {
+  const q = opts.client || pool;
+  const j = await q.query('SELECT description, source_type, source_id FROM journals WHERE id = $1 AND company_id = $2', [journalId, companyId]);
   if (!j.rowCount) throw new LedgerError('NOT_FOUND', 'journal not found', 404);
-  const ls = await pool.query('SELECT account_id, side, amount_minor FROM journal_lines WHERE journal_id = $1 ORDER BY line_no', [journalId]);
+  const ls = await q.query('SELECT account_id, side, amount_minor FROM journal_lines WHERE journal_id = $1 ORDER BY line_no', [journalId]);
   return postJournal(pool, {
     companyId, actor, idempotencyKey, entryDate,
     sourceType: j.rows[0].source_type, sourceId: `${j.rows[0].source_id}:reversal`,
     description: `Reversal: ${j.rows[0].description}`, reversesJournalId: journalId,
     lines: ls.rows.map((l) => ({ accountId: l.account_id, side: l.side === 'D' ? 'C' : 'D', amountMinor: Number(l.amount_minor) })),
-  });
+  }, opts);
 }
 
 /** Debit and credit totals per account up to a date (inclusive). Balances come only from posted lines. */
 export async function trialBalance(pool, companyId, asOf) {
   const r = await pool.query(`
     SELECT a.code, a.name,
-           COALESCE(SUM(l.amount_minor) FILTER (WHERE l.side='D'),0)::bigint AS debit,
-           COALESCE(SUM(l.amount_minor) FILTER (WHERE l.side='C'),0)::bigint AS credit
+           COALESCE(SUM(l.amount_minor) FILTER (WHERE j.id IS NOT NULL AND l.side='D'),0)::bigint AS debit,
+           COALESCE(SUM(l.amount_minor) FILTER (WHERE j.id IS NOT NULL AND l.side='C'),0)::bigint AS credit
       FROM accounts a
       LEFT JOIN journal_lines l ON l.account_id = a.id
       LEFT JOIN journals j ON j.id = l.journal_id AND j.entry_date <= $2

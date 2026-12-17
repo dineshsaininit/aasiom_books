@@ -1,0 +1,49 @@
+name: aasiom-books-live
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: books
+      POSTGRES_USER: books
+      POSTGRES_PASSWORD: ${BOOKS_DB_KEY:?Set a random hex database password}
+    volumes:
+      - records:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U books -d books"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Kolkata
+      ALLOW_REGISTRATION: "false"
+      JWT_SECRET: ${BOOKS_TOKEN_KEY:?Set an independent random hex signing key}
+      DATABASE_URL: postgres://books:${BOOKS_DB_KEY}@db:5432/books
+    ports:
+      - "127.0.0.1:3000:3000"
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      BOOKS_HOST: ${BOOKS_HOST:?Set the DNS hostname}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./ops/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - edgeconfig:/config
+volumes:
+  records:
+  certificates:
+  edgeconfig:

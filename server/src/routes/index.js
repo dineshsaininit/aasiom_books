@@ -1,3 +1,4 @@
+import { dryRunWorkspace } from '../ledger/migration-dry-run.js';
 import { Router } from 'express';
 import { requireAuth, rateLimit } from '../middleware/index.js';
 import { COLLECTIONS } from '../validators/collections.js';
@@ -9,9 +10,10 @@ export function createApiRouter({ repos, auth, workspaces, files }) {
   const authed = requireAuth(repos);
   const loginLimiter = rateLimit({ windowMs: 60_000, max: 10, keyFn: (r) => String(r.body?.email || '').toLowerCase() });
 
-  api.get('/config', async (_req, res) => res.json({ allowRegistration: config.allowRegistration || (await repos.users.count()) === 0, collections: COLLECTIONS }));
+  api.get('/config', async (_req, res) => res.json({ allowRegistration: config.allowRegistration, production: config.isProduction, allocationReversals: true, collections: COLLECTIONS }));
 
   /* ---------- auth ---------- */
+  api.use(['/auth/register','/auth/login'],rateLimit({windowMs:60000,max:60}));
   api.post('/auth/register', loginLimiter, async (req, res) => res.status(201).json(await auth.register(req.body || {})));
   api.post('/auth/login', loginLimiter, async (req, res) => res.json(await auth.login(req.body || {})));
   api.get('/auth/me', authed, (req, res) => res.json({ id: req.user.id, email: req.user.email, name: req.user.name }));
@@ -36,6 +38,10 @@ export function createApiRouter({ repos, auth, workspaces, files }) {
   api.delete('/workspaces/:id', authed, async (req, res) => { await workspaces.remove(req.user.id, req.params.id); res.status(204).end(); });
   api.post('/workspaces/:id/sync', authed, async (req, res) => res.json(await workspaces.sync(req.user.id, req.params.id, req.body)));
   api.post('/workspaces/:id/run-recurring', authed, async (req, res) => res.json(await workspaces.runRecurring(req.user.id, req.params.id)));
+  api.get('/workspaces/:id/ledger/preview', authed, async (req, res) => {
+    const ws = await workspaces.get(req.user.id, req.params.id);
+    res.set('Cache-Control', 'no-store').json(dryRunWorkspace(ws.id, ws.data));
+  });
   api.get('/workspaces/:id/export', authed, async (req, res) => res.json(await workspaces.exportOne(req.user.id, req.params.id)));
 
   /* ---------- file attachments & document library ---------- */

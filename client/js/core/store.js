@@ -2,7 +2,7 @@
 /* ================= Data store: in-memory working set + delta-sync to the server =================
    The UI reads/writes DB.d (current workspace data) synchronously. Every mutation calls DB.changed(),
    which schedules a debounced diff against the last-synced snapshot and pushes only what changed. */
-const COLS = ['contacts', 'items', 'quotes', 'invoices', 'bills', 'expenses', 'payments', 'banks', 'txns', 'journals', 'projects', 'time', 'budgets', 'recurring', 'goals', 'coa', 'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits', 'pricelists', 'adjustments'];
+const COLS = ['contacts', 'items', 'quotes', 'invoices', 'bills', 'expenses', 'payments', 'banks', 'txns', 'journals', 'projects', 'time', 'budgets', 'recurring', 'goals', 'coa', 'salesorders', 'challans', 'creditnotes', 'purchaseorders', 'vendorcredits', 'pricelists', 'adjustments', 'expenseReviews'];
 const WS_COLORS = ['#7c5cff', '#22d3ee', '#2dd47a', '#ffb020', '#ff5d6c', '#f472b6', '#4aa3ff'];
 const PREF_KEY = 'aasiom_prefs', CUR_KEY = 'aasiom_current';
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -28,7 +28,8 @@ const Sync = {
     try {
       for (const w of st.workspaces) {                       // 1. create new workspaces
         if (this.known.has(w.id)) continue;
-        await API.request('POST', '/workspaces', { id: w.id, name: w.name, currency: w.currency, kind: w.kind, color: w.color, settings: w.settings }, { keepalive });
+        const created = await API.request('POST', '/workspaces', { id: w.id, name: w.name, currency: w.currency, kind: w.kind, color: w.color, settings: w.settings }, { keepalive });
+        w.companyId = created.companyId; w.revision=created.revision;
         this.known.add(w.id); this.snap[w.id] = { meta: wsMeta({ ...w, timer: null }), recs: Object.fromEntries(COLS.map((c) => [c, {}])) };
       }
       for (const id of [...this.known]) {                     // 2. delete removed workspaces
@@ -43,13 +44,26 @@ const Sync = {
         }
         if (old.meta !== now.meta) { body.workspace = JSON.parse(now.meta); n++; }
         if (!n) continue;
-        await API.request('POST', `/workspaces/${w.id}/sync`, body, { keepalive });
+        const payload=JSON.stringify(body);
+        if (old.payload!==payload) { old.payload=payload; old.commandId=globalThis.crypto?.randomUUID?.() || uid()+uid(); }
+        const result=await API.request('POST', `/workspaces/${w.id}/sync`,
+          {...body,expectedRevision:w.revision,commandId:old.commandId},{keepalive});
+        w.revision=result.revision;
         this.snap[w.id] = now;
       }
       this.pending = false; this.failures = 0; this.set('saved');
     } catch (e) {
+      if (e.status===409 && e.message.includes('another device') && !document.getElementById('sync-conflict')) {
+        const panel=modal('<h2 id="sync-conflict">Newer changes found</h2><p>Your edits have not been saved. Download a copy for comparison before reloading the latest records.</p><div class="row mt"><button class="btn" data-act="close">Keep editing</button><button class="btn" id="copy-local">Save local copy</button><button class="btn primary" id="reload-server">Discard and reload</button></div>');
+        $('#copy-local',panel).onclick=()=>download('unsaved-workspaces.json',JSON.stringify(st.workspaces),'application/json');
+        $('#reload-server',panel).onclick=()=>{ if(confirm('Discard unsaved edits on this device?')) { this.pending=false; location.reload(); } };
+      }
       this.failures++; this.set(e.offline ? 'offline' : 'error');
-      if (e.status === 400) { Bus.emit('toast', 'Server rejected a change: ' + e.message, 'err'); this.pending = false; return; }
+      if ([400,403,404,409,413,422].includes(e.status)) {
+        Bus.emit('toast', 'Unsaved change: ' + e.message, 'err');
+        this.pending = true;
+        return;
+      }
       if (e.status === 401) return;
       clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), Math.min(30000, 2000 * this.failures));   // retry with backoff
     }
@@ -91,7 +105,7 @@ const DB = {
   addWorkspace(o) { const w = makeWorkspace(o); this.state.workspaces.push(w); this.state.current = w.id; this._led = this._acc = null; this.save(); return w; },
   switchTo(id) { this.state.current = id; this._led = this._acc = null; lsSet(CUR_KEY, id); },
   ledger() { if (!this._led) { if (freezeIssued(this.d)) this.save(); this._led = buildLedger(); } return this._led; },
-  accounts() { return this._acc || (this._acc = BASE_COA.concat(this.d.coa.map((a) => ({ ...a, custom: true })), this.d.banks.map((b) => ({ code: 'bank:' + b.id, name: b.name, type: 'asset', group: 'Cash & Bank' })))); },
+  accounts() { return this._acc || (this._acc = BASE_COA.concat(this.d.coa.map((a) => ({ ...a, custom: true })), this.d.banks.map((b) => ({ code: 'bank:' + b.id, name: b.name, type: b.type === 'card' && b.cardLiability ? 'liability' : 'asset', group: 'Cash & Bank' })))); },
 };
 /** older workspaces predate some settings — fill defaults so every page can rely on them */
 function normaliseSettings(w) {

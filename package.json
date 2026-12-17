@@ -1,7 +1,7 @@
 {
   "name": "aasiom-books",
   "version": "1.0.0",
-  "description": "Personal accounting suite \u2014 Node/Express API + SQLite + vanilla JS client",
+  "description": "Personal accounting suite \u2014 Node/Express API + PostgreSQL + vanilla JS client",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,8 +10,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/src/index.js",
     "dev": "node --watch --disable-warning=ExperimentalWarning server/src/index.js",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 server/tests/api.test.js server/tests/ledger.pg.test.js server/tests/ledger.api.test.js server/tests/plan-rules.api.test.js",
-    "test:pg": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 server/tests/api.test.js server/tests/ledger.pg.test.js server/tests/ledger.api.test.js server/tests/plan-rules.api.test.js"
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 server/tests/api.test.js server/tests/ledger.pg.test.js server/tests/ledger.api.test.js server/tests/plan-rules.api.test.js server/tests/engine-bridge.test.js server/tests/dry-run.test.js server/tests/migrate-documents.pg.test.js server/tests/parity.pg.test.js",
+    "test:pg": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 server/tests/api.test.js server/tests/ledger.pg.test.js server/tests/ledger.api.test.js server/tests/plan-rules.api.test.js server/tests/engine-bridge.test.js server/tests/dry-run.test.js server/tests/migrate-documents.pg.test.js server/tests/parity.pg.test.js"
   },
   "dependencies": {
     "express": "^5.1.0",

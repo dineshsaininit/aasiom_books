@@ -34,5 +34,5 @@ export function createApp({ pool }) {
   app.get('/{*splat}', (_req, res) => res.sendFile(path.join(config.clientDir, 'index.html')));
   app.use(errorHandler);
 
-  return { app, repos, services: { auth, workspaces, recurring } };
+  return { app, repos, services: { auth, workspaces, recurring, files } };
 }

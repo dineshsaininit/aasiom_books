@@ -40,9 +40,12 @@ const Bus = { h: {}, on(e, f) { (this.h[e] = this.h[e] || []).push(f); }, emit(e
 
 /* ---------- chart of accounts ---------- */
 const BASE_COA = [
+  { code: '1350', name: 'Vendor advances', type: 'asset', group: 'Current Assets' },
+  { code: '2150', name: 'Customer advances', type: 'liability', group: 'Current Liabilities' },
   { code: '1100', name: 'Accounts Receivable', type: 'asset', group: 'Current Assets' },
   { code: '1200', name: 'Inventory Asset', type: 'asset', group: 'Current Assets' },
   { code: '2000', name: 'Accounts Payable', type: 'liability', group: 'Current Liabilities' },
+  { code: '1400', name: 'Input Tax Credit (GST/VAT)', type: 'asset', group: 'Current Assets' },
   { code: '2100', name: 'Tax Payable (GST/VAT)', type: 'liability', group: 'Current Liabilities' },
   { code: '2200', name: 'Loans & Credit Cards', type: 'liability', group: 'Liabilities' },
   { code: '3000', name: "Owner's Equity", type: 'equity', group: 'Equity' },
@@ -78,13 +81,14 @@ function docTotals(doc) {
 }
 const CREDIT_COLS = ['creditnotes', 'vendorcredits'];
 const creditsAppliedTo = id => sum(CREDIT_COLS.flatMap(c => DB.d[c]).filter(cn => cn.status !== 'draft' && cn.status !== 'void'), cn => sum((cn.applied || []).filter(a => a.docId === id), a => a.amount));
-const paidOf = id => r2(sum(DB.d.payments.filter(p => p.docId === id), p => p.amount) + creditsAppliedTo(id));
+const appliedAmount = p => p.reversesAllocation ? -p.amount : p.amount;
+const paidOf = id => r2(sum(DB.d.payments.filter(p => p.docId === id), appliedAmount) + creditsAppliedTo(id));
 /** remaining credit on a credit note / vendor credit (refunds are payments with docId = the credit note) */
 const creditBalance = cn => r2(docTotals(cn).total - sum(DB.d.payments.filter(p => p.docId === cn.id), p => p.amount) - sum(cn.applied || [], a => a.amount));
 const NON_POSTING = ['quote', 'salesorder', 'challan', 'purchaseorder'];
 const balanceOf = doc => r2(docTotals(doc).total - paidOf(doc.id));
 /** settlements and credit allocations dated on or before asOf (all of them when asOf is empty) */
-const paidAsOf = (id, asOf) => r2(sum(DB.d.payments.filter(p => p.docId === id && (!asOf || p.date <= asOf)), p => p.amount)
+const paidAsOf = (id, asOf) => r2(sum(DB.d.payments.filter(p => p.docId === id && (!asOf || p.date <= asOf)), appliedAmount)
   + sum(CREDIT_COLS.flatMap(c => DB.d[c]).filter(cn => cn.status !== 'draft' && cn.status !== 'void'), cn => sum((cn.applied || []).filter(a => a.docId === id && (!asOf || !a.date || a.date <= asOf)), a => a.amount)));
 const balanceAsOf = (doc, asOf) => r2(docTotals(doc).total - paidAsOf(doc.id, asOf));
 function docStatus(doc, kind) {
@@ -99,7 +103,7 @@ function docStatus(doc, kind) {
 const contactName = id => { const c = DB.find('contacts', id); return c ? c.name : '—'; };
 /** quantity on hand at asOf (YYYY-MM-DD); no asOf means now. Movements dated after asOf are ignored. */
 function stockAsOf(item, asOf) {
-  const d = DB.d, ok = x => !asOf || x.date <= asOf; let q = +item.opening || 0;
+  const d = DB.d, ok = x => !asOf || x.date <= asOf; let q = asOf && item.openDate && item.openDate > asOf ? 0 : (+item.opening || 0);
   for (const b of d.bills) if (b.status !== 'draft' && b.status !== 'void' && ok(b)) for (const l of b.lines) if (l.itemId === item.id) q += +l.qty || 0;
   for (const i of d.invoices) if (i.status !== 'draft' && i.status !== 'void' && ok(i)) for (const l of i.lines) if (l.itemId === item.id) q -= +l.qty || 0;
   for (const c of d.creditnotes) if (c.status !== 'draft' && c.status !== 'void' && ok(c)) for (const l of c.lines) if (l.itemId === item.id) q += +l.qty || 0;
@@ -146,7 +150,7 @@ function docEntries(kind, doc, items) {
     if (doc.isOpening) { const v = t.total * r; push('3100', v, 0, 'Opening balance'); push('2000', 0, v, 'Opening balance'); return E; }
     const m = 'Bill ' + n;
     for (const [i, l] of doc.lines.entries()) { const it = items[l.itemId]; push(it && it.type === 'goods' ? '1200' : (l.acc || '6990'), A[i], 0, m); }
-    push('2100', t.tax * r, 0, m + ' input tax'); push('6990', t.adj * r, 0, m + ' adjustment');
+    push('1400', t.tax * r, 0, m + ' input tax'); push('6990', t.adj * r, 0, m + ' adjustment');
     push('2000', 0, t.total * r, m);
   } else if (kind === 'creditnote') {
     const m = 'Credit note ' + n;
@@ -159,7 +163,7 @@ function docEntries(kind, doc, items) {
   } else {
     const m = 'Vendor credit ' + n; push('2000', t.total * r, 0, m);
     for (const [i, l] of doc.lines.entries()) { const it = items[l.itemId]; push(it && it.type === 'goods' ? '1200' : (l.acc || '6990'), 0, A[i], m); }
-    push('2100', 0, t.tax * r, m + ' tax'); push('6990', 0, t.adj * r, m + ' adjustment');
+    push('1400', 0, t.tax * r, m + ' tax'); push('6990', 0, t.adj * r, m + ' adjustment');
   }
   return E;
 }
@@ -173,26 +177,41 @@ function freezeIssued(d) {
   return n;
 }
 /* ---------- double-entry ledger generated from every transaction ---------- */
+/** lines buildLedger refused to post on the last run (currently: bank lines for banks that no longer exist) */
+let ledgerIssues = [];
 function buildLedger() {
   const d = DB.d, L = [];
+  let cur = null;                       // the record whose lines are being built, so a refused line can point back at it
   const push = (date, acc, dr, cr, ref, memo, tag) => {
     const n = r2((dr || 0) - (cr || 0)); if (!n) return;
-    L.push({ date, acc, dr: n > 0 ? n : 0, cr: n < 0 ? -n : 0, ref: ref || '', memo: memo || '', tag: tag || '' });
+    L.push({ date, acc, dr: n > 0 ? n : 0, cr: n < 0 ? -n : 0, ref: ref || '', memo: memo || '', tag: tag || '', src: cur });
   };
   const items = Object.fromEntries(d.items.map(i => [i.id, i]));
   const live = x => x.status !== 'draft' && x.status !== 'void';
   const docs = {};
-  for (const b of d.banks) if (+b.opening) { const a = 'bank:' + b.id; push(b.openDate || today(), a, +b.opening, 0, 'OPEN', 'Opening balance — ' + b.name, 'Opening'); push(b.openDate || today(), '3100', 0, +b.opening, 'OPEN', 'Opening balance — ' + b.name); }
+  for (const b of d.banks) if (+b.opening) { cur = { col: 'banks', id: b.id }; const a = 'bank:' + b.id; push(b.openDate || today(), a, +b.opening, 0, 'OPEN', 'Opening balance — ' + b.name, 'Opening'); push(b.openDate || today(), '3100', 0, +b.opening, 'OPEN', 'Opening balance — ' + b.name); }
   for (const i of d.items) if (i.type === 'goods' && +i.opening && +i.cost) { const v = i.opening * i.cost, od = i.openDate || '2000-01-01'; push(od, '1200', v, 0, 'OPEN', 'Opening stock — ' + i.name); push(od, '3100', 0, v, 'OPEN', 'Opening stock — ' + i.name); }
   for (const [col, kind] of POSTING) for (const x of d[col]) {
     docs[x.id] = x; if (!live(x)) continue;
     for (const e of x.frozen || docEntries(kind, x, items)) L.push({ ...e });
   }
-  for (const a of d.adjustments) {              // inventory adjustment: stock gain/loss against an account
+  for (const a of d.adjustments) { cur = { col: 'adjustments', id: a.id };              // inventory adjustment: stock gain/loss against an account
     const it = items[a.itemId]; if (!it) continue; const v = (+a.qty || 0) * (it.cost || 0), acc = a.account || '5000', m = 'Inventory adjustment — ' + it.name;
     push(a.date, '1200', v, 0, a.number || 'ADJ', m); push(a.date, acc, 0, v, a.number || 'ADJ', m);
   }
-  for (const p of d.payments) {
+  for (const p of d.payments) { cur = { col: 'payments', id: p.id };
+    if (p.advance || p.advanceId) {
+      const customer = p.kind === 'in' || p.kind === 'refund';
+      const allocation = p.advanceId && ['in','out'].includes(p.kind);
+      const other = allocation ? (customer ? '1100' : '2000') : 'bank:'+p.bank;
+      const holding = customer ? '2150' : '1350';
+      const debitOther = p.advance || p.reversesAllocation ? customer : !customer;
+      const memo = (p.reversesAllocation ? 'Allocation reversed' : allocation ? 'Advance applied' : p.advance ? 'Payment' : 'Advance refund')+' · '+contactName(p.contactId);
+      const ref = allocation ? docs[p.docId]?.number : p.ref || p.id;
+      push(p.date,other,debitOther?p.amount:0,debitOther?0:p.amount,ref,memo,customer?'Customer payments':'Vendor payments');
+      push(p.date,holding,debitOther?0:p.amount,debitOther?p.amount:0,ref,memo);
+      continue;
+    }
     const doc = docs[p.docId]; if (!doc) continue; const r = doc.rate || 1, a = 'bank:' + p.bank;
     if (p.kind === 'refund') { push(p.date, '1100', p.amount * r, 0, doc.number, 'Refund to ' + contactName(doc.contactId)); push(p.date, a, 0, p.amount * r, doc.number, 'Credit note refund', 'Refunds'); continue; }
     if (p.kind === 'vrefund') { push(p.date, a, p.amount * r, 0, doc.number, 'Refund from ' + contactName(doc.contactId), 'Refunds'); push(p.date, '2000', 0, p.amount * r, doc.number, 'Vendor credit refund'); continue; }
@@ -210,18 +229,21 @@ function buildLedger() {
       push(p.date, '4950', g < 0 ? -g : 0, g > 0 ? g : 0, doc.number, 'Realised exchange difference');
     }
   }
-  for (const e of d.expenses) {
+  for (const e of d.expenses) { cur = { col: 'expenses', id: e.id };
     const tx = (+e.amount || 0) * (+e.taxRate || 0) / 100, a = 'bank:' + e.bank, m = e.note || 'Expense';
-    push(e.date, e.category || '6990', +e.amount, 0, 'EXP', m); push(e.date, '2100', tx, 0, 'EXP', m + ' input tax'); push(e.date, a, 0, (+e.amount || 0) + tx, 'EXP', m, 'Expenses');
+    push(e.date, e.category || '6990', +e.amount, 0, 'EXP', m); push(e.date, '1400', tx, 0, 'EXP', m + ' input tax'); push(e.date, a, 0, (+e.amount || 0) + tx, 'EXP', m, 'Expenses');
   }
-  for (const t of d.txns) {
+  for (const t of d.txns) { cur = { col: 'txns', id: t.id };
     const a = 'bank:' + t.bank, m = t.desc || t.type;
     if (t.type === 'deposit') { push(t.date, a, +t.amount, 0, 'TXN', m, 'Deposits'); push(t.date, t.account || '4900', 0, +t.amount, 'TXN', m); }
     else if (t.type === 'withdrawal') { push(t.date, t.account || '6990', +t.amount, 0, 'TXN', m); push(t.date, a, 0, +t.amount, 'TXN', m, 'Withdrawals'); }
     else if (t.type === 'transfer') { push(t.date, 'bank:' + t.toBank, +t.amount, 0, 'TXN', m, 'Transfers'); push(t.date, a, 0, +t.amount, 'TXN', m, 'Transfers'); }
   }
-  for (const j of d.journals) for (const l of j.lines) push(j.date, l.acc, +l.debit, +l.credit, j.number, j.memo);
-  return L.filter(x => d.banks.some(b => 'bank:' + b.id === x.acc) || !x.acc.startsWith('bank:'));
+  for (const j of d.journals) for (const l of j.lines) { cur = { col: 'journals', id: j.id }; push(j.date, l.acc, +l.debit, +l.credit, j.number, j.memo); }
+  // lines that point at a bank no longer in the workspace are not posted, but they are never dropped silently
+  const known = x => d.banks.some(b => 'bank:' + b.id === x.acc) || !x.acc.startsWith('bank:');
+  ledgerIssues = L.filter(x => !known(x)).map(x => ({ date: x.date, acc: x.acc, ref: x.ref, memo: x.memo, dr: x.dr, cr: x.cr, reason: 'bank account is missing or unknown', src: x.src }));
+  return L.filter(known);
 }
 /* helpers over the ledger */
 function trial(from, to) {

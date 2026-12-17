@@ -1,3 +1,4 @@
+import { outstanding } from '../ledger/engine-bridge.js';
 import crypto from 'node:crypto';
 import { badRequest, conflict, forbidden, notFound } from '../utils/httpError.js';
 import { COLLECTIONS, SAFE_ID, validateRecord } from '../validators/collections.js';
@@ -25,7 +26,7 @@ function cleanMeta(body, base = {}) {
   return out;
 }
 
-const POSTING = ['invoices', 'bills', 'creditnotes', 'vendorcredits', 'payments', 'expenses', 'adjustments', 'journals'];
+const POSTING = ['txns', 'invoices', 'bills', 'creditnotes', 'vendorcredits', 'payments', 'expenses', 'adjustments', 'journals'];
 const DOCS = ['invoices', 'bills', 'creditnotes', 'vendorcredits'];
 const LIVE = (status) => status !== 'draft' && status !== 'void';
 
@@ -34,6 +35,22 @@ const LIVE = (status) => status !== 'draft' && status !== 'void';
  * rec = incoming record (null for a delete); existing = stored record before the write.
  */
 async function guard(repos, wsId, ctx, col, rec, existing) {
+  if (!rec && existing && (await repos.files.countForOwner(wsId,'',existing.id)) > 0)
+    throw conflict('Remove or archive linked attachments before deleting the record');
+  if (col==='payments' && existing && (existing.advance || existing.advanceId || rec?.advance || rec?.advanceId)) {
+    throw conflict('Advance records cannot be edited or removed');
+  }
+  if (col==='contacts' && existing && (!rec || rec.type!==existing.type) &&
+      (await repos.records.list(wsId,'payments')).some(p=>p.advance && p.contactId===existing.id))
+    throw conflict('Contact has advance activity');
+  if (col==='banks' && rec) {
+    if (existing && (existing.type||'bank')!==(rec.type||'bank')) throw conflict('Account type cannot change');
+    if (rec.opening && ctx.lockDate && rec.openDate<=ctx.lockDate && rec.opening!==existing?.opening)
+      throw conflict('Opening balance falls in a locked period');
+    const all=await repos.records.list(wsId,'banks');
+    if(all.some(b=>b.id!==rec.id && b.name.trim().toLowerCase()===rec.name.trim().toLowerCase()))
+      throw conflict('Payment account name already in use');
+  }
   if (POSTING.includes(col)) {
     for (const r of [rec, existing]) if (ctx.lockDate && r && r.date && r.date <= ctx.lockDate) throw conflict(`Books are locked through ${ctx.lockDate}; ${col} dated ${r.date} cannot change`);
   }
@@ -52,11 +69,78 @@ async function guard(repos, wsId, ctx, col, rec, existing) {
       if (pays.length) throw conflict('This document has payments or credits applied. Remove them, or post a correction, before voiding.');
     }
   }
+  const payment = col === 'recurring' && rec?.kind === 'expense' ? rec.tpl : rec;
+  if (col === 'recurring' && rec?.kind === 'expense' && rec.status !== 'paused' && !payment) throw badRequest('Missing recurring expense template');
+  if (payment && (['payments','expenses'].includes(col) || col === 'recurring' && rec.kind === 'expense' && rec.status !== 'paused')) {
+    const {mode,ref,bank} = payment;
+    if (!Number.isFinite(payment.amount) || payment.amount<=0 || !Number.isSafeInteger(Math.round(payment.amount*100)) ||
+        Math.abs(payment.amount*100-Math.round(payment.amount*100))>0.000001)
+      throw badRequest('Amount must be positive with up to two decimal places');
+    const type = ctx.bankIds.get(bank);
+    if (!type) throw badRequest('Select a valid payment account');
+    if (mode) {
+      const allowed = new Map([
+        ['Cash',['cash']], ['Wallet',['wallet']], ['Other',['bank','card','cash','wallet']],
+        ...['UPI','Card','Autopay'].map(m=>[m,['bank','card','wallet']]),
+        ...['Bank Transfer','NEFT','RTGS','IMPS','Cheque','Demand Draft'].map(m=>[m,['bank']])
+      ]);
+      if (!allowed.get(mode)?.includes(type)) throw badRequest('Payment method does not match account');
+    }
+    if (col==='payments' && rec.rate!=null && rec.rate!=='' && (!Number.isFinite(+rec.rate) || +rec.rate<=0))
+      throw badRequest('Settlement rate must be positive');
+    if (ref != null && (typeof ref !== 'string' || ref.length>100 || /(?:[0-9][ -]?){13,19}/.test(ref)))
+      throw badRequest('Use a transaction reference without card details');
+  }
   if (col === 'payments' && rec) {
-    let found = false;
-    for (const c of DOCS) if (await repos.records.get(wsId, c, rec.docId)) { found = true; break; }
-    if (!found) throw badRequest('payments: referenced document does not exist');
-    if (!rec.bank || !ctx.bankIds.has(rec.bank)) throw badRequest('payments: a valid bank account is required');
+    if (rec.reversesAllocation && (!rec.advanceId || rec.advance || !['in','out'].includes(rec.kind) ||
+        typeof rec.reversesAllocation!=='string' || !SAFE_ID.test(rec.reversesAllocation) ||
+        typeof rec.reason!=='string' || !rec.reason.trim() || rec.reason.length>250))
+      throw badRequest('A reversal needs an allocation and a reason of up to 250 characters');
+    if (rec.advance || rec.advanceId) {
+      if (typeof rec.contactId!=='string' || !SAFE_ID.test(rec.contactId) || (rec.advanceId && (typeof rec.advanceId!=='string' || !SAFE_ID.test(rec.advanceId)))) throw badRequest('Invalid advance identifiers');
+      const incoming = ['in','refund'].includes(rec.kind);
+      const contact = await repos.records.get(wsId,'contacts',rec.contactId);
+      if (!contact || contact.type!==(incoming?'customer':'vendor') || (contact.currency && contact.currency!=='INR') ||
+          rec.rate || !rec.mode || (await repos.workspaces.byId(wsId)).currency!=='INR')
+        throw badRequest('Select a matching INR contact and payment method');
+      if (rec.advance) {
+        if (rec.advance!==true || rec.advanceId || !['in','out'].includes(rec.kind) || rec.docId!=='')
+          throw badRequest('Invalid advance');
+        return;
+      }
+      const parent=await repos.records.get(wsId,'payments',rec.advanceId);
+      if (!parent?.advance || parent.contactId!==rec.contactId || parent.date>rec.date ||
+          parent.kind!==(incoming?'in':'out')) throw conflict('Invalid advance or application date');
+      const activity=(await repos.records.list(wsId,'payments')).filter(p=>p.advanceId===parent.id);
+      if (activity.some(p=>p.date>rec.date && (p.reversesAllocation || rec.reversesAllocation)))
+        throw conflict('Use a date on or after the latest advance activity');
+      if (rec.reversesAllocation) {
+        const original=activity.find(p=>p.id===rec.reversesAllocation);
+        if (!original || original.reversesAllocation || activity.some(p=>p.reversesAllocation===original.id) ||
+            ['kind','bank','mode','contactId','docId','amount'].some(k=>original[k]!==rec[k]))
+          throw conflict('Select an unreversed allocation and reverse its full amount');
+        return;
+      }
+      const used=activity.reduce((n,p)=>n+(p.reversesAllocation?-1:1)*Math.round(p.amount*100),0);
+      if (used+Math.round(rec.amount*100)>Math.round(parent.amount*100)) throw conflict('Advance balance exceeded');
+      if (['refund','vrefund'].includes(rec.kind)) {
+        if (rec.docId!=='') throw badRequest('Invalid advance refund');
+        return;
+      }
+      if (rec.bank!==parent.bank || rec.mode!==parent.mode) throw badRequest('Advance source mismatch');
+    }
+    const source = {in:'invoices',out:'bills',refund:'creditnotes',vrefund:'vendorcredits'}[rec.kind];
+    const doc = source && await repos.records.get(wsId, source, rec.docId);
+    if (!doc || !LIVE(doc.status)) throw badRequest('payments: select an issued document of the correct type');
+    if (rec.advanceId && (doc.contactId!==rec.contactId || doc.date>rec.date || (doc.currency && doc.currency!=='INR') || +(doc.rate || 1)!==1))
+      throw conflict('Advance must match the contact, date and INR document');
+    const data = await repos.records.loadAll(wsId);
+    data.payments = (data.payments || []).filter(p=>p.id!==rec.id);
+    if(data.payments.some(p=>p.docId===doc.id && p.reversesAllocation && p.date>rec.date))
+      throw conflict('Payment predates a reversal on this document');
+    const available = outstanding(data,doc,source);
+    if (!Number.isFinite(available) || rec.amount > available + 0.00001)
+      throw conflict('Payment exceeds the outstanding amount');
   }
   if (col === 'expenses' && rec) {
     if (!rec.bank || !ctx.bankIds.has(rec.bank)) throw badRequest('expenses: a valid bank account is required');
@@ -64,9 +148,9 @@ async function guard(repos, wsId, ctx, col, rec, existing) {
 }
 
 async function bankContext(repos, wsId, upserts, lockDate) {
-  const ids = new Set((await repos.records.list(wsId, 'banks')).map((b) => b.id));
-  for (const b of (Array.isArray(upserts.banks) ? upserts.banks : [])) if (b && b.id) ids.add(b.id);
-  return { lockDate: lockDate || '', bankIds: ids };
+  const banks = new Map((await repos.records.list(wsId, 'banks')).map(b=>[b.id,b.type || 'bank']));
+  for (const b of (Array.isArray(upserts.banks) ? upserts.banks : [])) if (b && b.id) banks.set(b.id,b.type || 'bank');
+  return { lockDate: lockDate || '', bankIds: banks };
 }
 
 /** validates + writes a batch of upserts/deletes; throws on the first invalid record (the caller's transaction rolls back) */
@@ -132,53 +216,63 @@ export function createWorkspaceService(repos, recurring) {
       const existing = await repos.workspaces.byId(id);
       if (existing) { if (existing.userId !== userId) throw conflict('Workspace id already in use'); return full(existing); }
       const meta = cleanMeta({ name: body.name, currency: body.currency || 'INR', kind: body.kind || 'business', color: body.color || '#7c5cff', settings: body.settings || {}, timer: null });
+      if (process.env.NODE_ENV === 'production') {
+        if (meta.currency !== 'INR') throw badRequest('This release supports INR workspaces only');
+        return full(await repos.createIndiaWorkspace({ id, userId, ...meta }));
+      }
       return full(await repos.workspaces.create({ id, userId, ...meta }));
     },
     async update(userId, id, body) {
-      const ws = await owned(userId, id);
-      return full(await repos.workspaces.update({ ...cleanMeta(body, ws), id }));
+      return repos.workspaceTx(id, userId, async (tr, ws) =>
+        full(await tr.workspaces.update({ ...cleanMeta(body, ws), id })));
     },
     async remove(userId, id) {
-      await owned(userId, id);
-      if ((await repos.workspaces.listByUser(userId)).length <= 1) throw forbidden('You must keep at least one workspace');
-      await repos.workspaces.delete(id);
+      await repos.workspaceTx(id, userId, async (tr, ws) => {
+        if (ws.companyId) throw conflict('A linked ledger must retain its source workspace');
+        if ((await tr.workspaces.listByUser(userId)).length <= 1) throw forbidden('You must keep at least one workspace');
+        await tr.workspaces.delete(id);
+      });
     },
 
     /** atomic delta sync used by the web client: metadata patch + record upserts/deletes */
     async sync(userId, id, body) {
-      const ws = await owned(userId, id);
       if (!isObj(body)) throw badRequest('Invalid body');
-      return repos.transaction(async (tr) => {
+      if ((process.env.NODE_ENV==='production' || body.commandId!==undefined || body.expectedRevision!==undefined) &&
+          (!Number.isSafeInteger(body.expectedRevision) || typeof body.commandId!=='string' || !SAFE_ID.test(body.commandId)))
+        throw badRequest('Sync needs an expected revision and command ID. Refresh the application.');
+      return repos.workspaceTx(id, userId, async (tr, ws) => {
         let meta = null;
         if (body.workspace !== undefined) { if (!isObj(body.workspace)) throw badRequest('workspace must be an object'); meta = await tr.workspaces.update({ ...cleanMeta(body.workspace, ws), id }); }
         const ops = await applyOps(tr, id, body, ((meta ? meta.settings : ws.settings) || {}).lockDate);
         return { ok: true, ops, workspace: meta ? { ...meta, userId: undefined } : undefined };
-      });
+      }, body);
     },
 
     /* ---- plain REST CRUD on a single collection ---- */
     async listRecords(userId, id, col) { await owned(userId, id); if (!COLLECTIONS.includes(col)) throw notFound('Unknown collection'); return repos.records.list(id, col); },
     async getRecord(userId, id, col, rid) { await owned(userId, id); const r = COLLECTIONS.includes(col) ? await repos.records.get(id, col, rid) : null; if (!r) throw notFound('Record not found'); return r; },
     async saveRecord(userId, id, col, rec, { create }) {
-      const ws = await owned(userId, id);
-      if (!COLLECTIONS.includes(col)) throw notFound('Unknown collection');
-      if (create && isObj(rec) && rec.id === undefined) rec.id = crypto.randomBytes(6).toString('hex');
-      if (isObj(rec) && rec.created === undefined) rec.created = Date.now();
-      const err = validateRecord(col, rec);
-      if (err) throw badRequest(err);
-      const exists = await repos.records.get(id, col, rec.id);
-      await guard(repos, id, await bankContext(repos, id, {}, ws.settings && ws.settings.lockDate), col, rec, exists);
-      if (create && exists) throw conflict('A record with this id already exists');
-      if (!create && !exists) throw notFound('Record not found');
-      await repos.records.upsert(id, col, rec);
-      return rec;
+      return repos.workspaceTx(id, userId, async (tr, ws) => {
+        if (!COLLECTIONS.includes(col)) throw notFound('Unknown collection');
+        if (create && isObj(rec) && rec.id === undefined) rec.id = crypto.randomBytes(6).toString('hex');
+        if (isObj(rec) && rec.created === undefined) rec.created = Date.now();
+        const err = validateRecord(col, rec);
+        if (err) throw badRequest(err);
+        const exists = await tr.records.get(id, col, rec.id);
+        await guard(tr, id, await bankContext(tr, id, {}, ws.settings && ws.settings.lockDate), col, rec, exists);
+        if (create && exists) throw conflict('A record with this id already exists');
+        if (!create && !exists) throw notFound('Record not found');
+        await tr.records.upsert(id, col, rec);
+        return rec;
+      });
     },
     async deleteRecord(userId, id, col, rid) {
-      const ws = await owned(userId, id);
-      if (!COLLECTIONS.includes(col)) throw notFound('Unknown collection');
-      const existing = await repos.records.get(id, col, rid);
-      if (existing) await guard(repos, id, await bankContext(repos, id, {}, ws.settings && ws.settings.lockDate), col, null, existing);
-      if (!(await repos.records.delete(id, col, rid))) throw notFound('Record not found');
+      return repos.workspaceTx(id, userId, async (tr, ws) => {
+        if (!COLLECTIONS.includes(col)) throw notFound('Unknown collection');
+        const existing = await tr.records.get(id, col, rid);
+        if (existing) await guard(tr, id, await bankContext(tr, id, {}, ws.settings && ws.settings.lockDate), col, null, existing);
+        if (!(await tr.records.delete(id, col, rid))) throw notFound('Record not found');
+      });
     },
 
     async runRecurring(userId, id) { await owned(userId, id); return { created: await recurring.runForWorkspace(id) }; },
@@ -188,6 +282,7 @@ export function createWorkspaceService(repos, recurring) {
     async exportAll(userId) { return { version: 1, exported: new Date().toISOString(), workspaces: await Promise.all((await repos.workspaces.listByUser(userId)).map(async (w) => withFiles(w.id, await withData(w)))) }; },
     /** restores workspaces from a backup file as NEW workspaces; invalid records are skipped and counted */
     async importBackup(userId, body) {
+      if (process.env.NODE_ENV === 'production') throw forbidden('Restore backups into a staging database for reconciliation before cutover');
       if (!isObj(body) || !Array.isArray(body.workspaces) || !body.workspaces.length) throw badRequest('Not a valid backup file');
       if (body.workspaces.length > 25) throw badRequest('Too many workspaces in backup');
       return repos.transaction(async (tr) => {

@@ -1,5 +1,7 @@
 # Aasiom Books
 
+**India release candidate** — [Deployment and release checks](ops/RELEASE.md). Use compose.release.yml for private rehearsal. This guide supersedes the older deployment notes below. Integration tests require a disposable loopback TEST_DATABASE_URL ending in _test and reset its public schema.
+
 A personal accounting suite (Zoho Books Premium style, plus extras) — **Node/Express API + PostgreSQL + vanilla-JS client**.
 Multi-user, multi-workspace, real double-entry ledger, server-side persistence.
 

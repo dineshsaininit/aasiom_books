@@ -6,7 +6,7 @@ import pg from 'pg';
 import { migratePg } from '../src/db/pg/migrate.js';
 import { postJournal, reverseJournal, trialBalance, LedgerError } from '../src/ledger/post.js';
 
-const url = process.env.TEST_DATABASE_URL || 'postgres://aasiom:aasiom_dev@127.0.0.1:5433/aasiom_test';
+import { testUrl as url } from './test-db.js';
 const pool = new pg.Pool({ connectionString: url, max: 4 });
 const ids = {};
 let co;
@@ -127,4 +127,19 @@ test('partial foreign settlement books the FX gain: USD 400 settled at 84.50 aga
   assert.equal(r.replayed, false);
   const fx = (await trialBalance(pool, co, '2026-12-31')).find((x) => x.code === '4500');
   assert.equal(fx.credit, 60000);
+});
+
+test('headers cannot commit empty and balanced lines cannot be appended later', async () => {
+  const sql = `INSERT INTO journals(company_id,entry_date,source_type,source_id,idempotency_key,request_hash,posted_by)
+    VALUES ($1,'2026-12-10','manual',$2,$2,'h','test') RETURNING id`;
+  await assert.rejects(pool.query(sql,[co,'empty']), e=>e.code==='23514');
+  const c=await pool.connect();
+  try {
+    await c.query('BEGIN');
+    const j=(await c.query(sql,[co,'seal'])).rows[0].id;
+    const lines = "INSERT INTO journal_lines VALUES ($1,3,$2,'D',500),($1,4,$3,'C',500)";
+    await c.query(lines,[j,ids.cash,ids.sales]);
+    await c.query('COMMIT');
+    await assert.rejects(c.query(lines.replace('$1,3','$1,5').replace('$1,4','$1,6'),[j,ids.cash,ids.sales]),e=>e.code==='42501');
+  } finally { await c.query('ROLLBACK'); c.release(); }
 });

@@ -29,8 +29,8 @@ export const config = {
   clientDir: path.join(root, 'client'),
   databaseUrl: process.env.DATABASE_URL || '',
   pgSsl: process.env.PGSSL === 'true',
-  allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
+  allowRegistration: isProduction ? process.env.ALLOW_REGISTRATION === 'true' : process.env.ALLOW_REGISTRATION !== 'false',
   trustProxy: process.env.TRUST_PROXY === undefined ? 1 : process.env.TRUST_PROXY,
-  tokenTtl: '30d',
+  tokenTtl: isProduction ? '8h' : '30d',
   get jwtSecret() { return (this._s ||= loadSecret()); },
 };

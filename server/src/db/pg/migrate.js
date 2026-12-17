@@ -6,6 +6,15 @@ const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations'
 
 /** Applies ordered .sql files once each, recording them in schema_migrations. Each file runs in its own transaction. */
 export async function migratePg(client) {
+  await client.query("SELECT pg_advisory_lock(hashtext('aasiom-books-schema'))");
+  try {
+    await applyMigrations(client);
+  } finally {
+    await client.query("SELECT pg_advisory_unlock(hashtext('aasiom-books-schema'))");
+  }
+}
+
+async function applyMigrations(client) {
   await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
   const done = new Set((await client.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));

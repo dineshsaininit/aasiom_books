@@ -43,13 +43,13 @@ const Overlay = {
   open(html, cls, onClose) {
     const ov = document.createElement('div'); ov.className = 'ov'; ov.innerHTML = html;
     ov.addEventListener('mousedown', e => { if (e.target === ov) Overlay.close(); });
-    $('#overlays').appendChild(ov); this.stack.push({ ov, onClose }); return ov;
+    $('#overlays').appendChild(ov); this.stack.push({ ov, onClose, focusBefore:document.activeElement }); return ov;
   },
-  close() { const t = this.stack.pop(); if (!t) return; t.ov.style.opacity = 0; t.ov.style.transition = 'opacity .2s'; setTimeout(() => t.ov.remove(), 180); t.onClose && t.onClose(); },
+  close() { const t = this.stack.pop(); t?.focusBefore?.focus(); if (!t) return; t.ov.style.opacity = 0; t.ov.style.transition = 'opacity .2s'; setTimeout(() => t.ov.remove(), 180); t.onClose && t.onClose(); },
   closeAll() { while (this.stack.length) this.close(); },
 };
 function drawer(title, body, { foot = '', wide = false } = {}) {
-  return Overlay.open(`<div class="drawer ${wide ? 'wide' : ''}"><div class="dr-h"><h2>${title}</h2><button class="icon-btn" data-act="close">${ic('x')}</button></div><div class="dr-b">${body}</div>${foot ? `<div class="dr-f">${foot}</div>` : ''}</div>`);
+  return Overlay.open(`<div class="drawer ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="dr-h"><h2>${title}</h2><button class="icon-btn" data-act="close">${ic('x')}</button></div><div class="dr-b">${body}</div>${foot ? `<div class="dr-f">${foot}</div>` : ''}</div>`);
 }
 function modal(html, big) { return Overlay.open(`<div class="modal ${big ? 'big' : ''}">${html}</div>`); }
 function confirmDlg(msg, okLabel = 'Delete') {
@@ -96,7 +96,22 @@ function readForm(root, fields) {
 /* opens a drawer form; onSave(values) returns false to keep open */
 function formDrawer({ title, fields, values = {}, onSave, saveLabel = 'Save', wide, extra = '', foot = '' }) {
   const ov = drawer(title, formHTML(fields, values) + extra, { wide, foot: `${foot}<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="save-form">${saveLabel}</button>` });
-  ov._save = () => { const v = readForm(ov, fields); if (!v) return; if (onSave(v, ov) !== false) Overlay.close(); };
+  const payment = fields.some(f => f.payment);
+  if (payment) bindPayment(ov,values);
+  ov._save = () => { const v = readForm(ov, fields); if (!v) return;
+    if (payment) {
+      if (v.rate && (!Number.isFinite(+v.rate) || +v.rate<=0)) return toast('Enter a positive exchange rate','err');
+      v.ref = v.ref.trim();
+      if (v.ref.length>100 || /(?:[0-9][ -]?){13,19}/.test(v.ref)) return toast('Use a short transaction reference without card numbers','err');
+      if (!(v.amount>0) || !Number.isSafeInteger(Math.round(v.amount*100)) || Math.abs(v.amount*100-Math.round(v.amount*100))>0.000001) return toast('Enter a positive amount with up to two decimals','err');
+      if (v.date && isLocked(v.date)) return lockWarn();
+    }
+    if (onSave(v, ov) !== false) {
+      $('[data-act=save-form]', ov).disabled = true;
+      Overlay.close();
+      if (payment) Sync.run();
+    }
+  };
   setTimeout(() => { const i = $('input:not([type=checkbox]),select', ov); i && i.focus(); }, 380);
   return ov;
 }
