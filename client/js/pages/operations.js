@@ -25,31 +25,43 @@ function listShell(id) {
   const modes = ['expenses','payments','paymentsmade'].includes(id) ?
     `<select class="inp" aria-label="Filter by payment method" data-mode-filter="${id}" style="width:auto;max-width:100%"><option value="">All payment methods</option>${opts([...paymentMethods,'Unspecified'],st.mode)}</select>` : '';
   const tabs = c.tabs ? `<div class="tabs">${c.tabs.map(t => `<div class="tab ${st.tab === t[0] ? 'on' : ''}" data-act="tab" data-l="${id}" data-k="${t[0]}">${t[1]}<span class="n">${t[0] === 'all' ? all.length : all.filter(t[2]).length}</span></div>`).join('')}</div>` : '';
-  return `${pageH(c.title, c.sub, `${c.actions || ''}${c.addLabel ? `<button class="btn primary" data-act="${c.add}" ${c.addData || ''}>${ic('plus')} ${c.addLabel}</button>` : ''}`)}${c.top || ''}<div class="card page-in"><div class="toolbar">${tabs}${modes}<div class="sp"></div><div class="searchbox">${ic('search', 16)}<input class="inp" data-search="${id}" placeholder="Search…" value="${esc(st.q)}"></div><button class="btn sm" data-act="export-list" data-l="${id}">${ic('download', 15)} CSV</button></div><div id="tbl">${listBody(id)}</div></div>`;
+  return `${pageH(c.title, c.sub, `${c.actions || ''}${c.addLabel ? `<button class="btn primary" data-act="${c.add}" ${c.addData || ''}>${ic('plus')} ${c.addLabel}</button>` : ''}`)}${c.top || ''}<div class="card page-in"><div class="toolbar">${tabs}${modes}<div class="sp"></div><div class="searchbox">${ic('search', 16)}<input class="inp" data-search="${id}" placeholder="Search…" value="${esc(st.q)}"></div><button class="btn sm" data-act="export-list" data-l="${id}">${ic('download', 15)} CSV</button></div><div id="tbl">${listBody(id,c)}</div></div>`;
 }
 document.addEventListener('change',event=>{
   const id=event.target.dataset.modeFilter;
   if (!id) return;
-  LS[id].mode=event.target.value;
-  $('#tbl').innerHTML=listBody(id);
+  LS[id].page=0; LS[id].mode=event.target.value;
+  redrawList(id);
 });
-function listRows(id) {
-  const c = Lists[id](), st = LS[id]; let rows = c.rows();
+function listRows(id, c = Lists[id]()) {
+  const st = LS[id]; let rows = c.rows();
   if (st.tab !== 'all' && c.tabs) { const t = c.tabs.find(t => t[0] === st.tab); if (t) rows = rows.filter(t[2]); }
   if (st.mode) rows=rows.filter(r=>(r.mode||"Unspecified")===st.mode);
   if (st.q) { const q = st.q.toLowerCase(); rows = rows.filter(r => c.search(r).toLowerCase().includes(q)); }
   if (st.sort) { const col = c.cols.find(x => x.sort === st.sort.k); if (col) rows = [...rows].sort((a, b) => { const x = col.v(a), y = col.v(b); return (x > y ? 1 : x < y ? -1 : 0) * st.sort.dir; }); }
   return rows;
 }
-function listBody(id) {
-  const c = Lists[id](), rows = listRows(id);
+function listBody(id, c = Lists[id]()) {
+  const rows = listRows(id,c), state = LS[id], size = 50;
+  const last = Math.max(0, Math.ceil(rows.length/size)-1);
+  state.page = Math.min(last, Math.max(0, state.page || 0));
+  const start = state.page*size;
+  const pager = last ? `<div class="row wrap mt" aria-label="List pages">
+    <span class="muted sm">${start+1}–${Math.min(start+size,rows.length)} of ${rows.length}</span><span class="sp"></span>
+    <button class="btn sm" data-act="list-page" data-l="${id}" data-page="${state.page-1}" ${!start?'disabled':''}>Previous</button>
+    <button class="btn sm" data-act="list-page" data-l="${id}" data-page="${state.page+1}" ${state.page===last?'disabled':''}>Next</button></div>` : '';
   const foot = c.foot ? c.foot(rows) : '';
-  return table(c.cols, rows, { empty: c.empty, icon: c.icon, onclick: c.onrow, foot });
+  return table(c.cols, rows.slice(start,start+size), { empty: c.empty, icon: c.icon, onclick: c.onrow, foot }) + pager;
 }
-const redrawList = id => { const t = $('#tbl'); if (t) { t.innerHTML = listBody(id); } };
+const redrawList = id => { const t = $('#tbl'); if (t) { t.innerHTML = withRenderTotals(()=>listBody(id)); } };
 const rowBtns = (edit, col, id) => `<div class="row" style="justify-content:flex-end"><button class="btn xs ghost" data-act="${edit}" data-id="${id}" title="Edit">${ic('edit', 14)}</button><button class="btn xs ghost danger" data-act="del" data-c="${col}" data-id="${id}" title="Delete">${ic('trash', 14)}</button></div>`;
-Act.tab = el => { LS[el.dataset.l].tab = el.dataset.k; Bus.emit('rerender'); };
-Act.sort = el => { const id = LS.cur, st = LS[id], k = el.dataset.k; st.sort = st.sort && st.sort.k === k ? { k, dir: -st.sort.dir } : { k, dir: 1 }; redrawList(id); };
+Act['list-page'] = el => {
+  LS[el.dataset.l].page = Number(el.dataset.page);
+  redrawList(el.dataset.l);
+  $('#tbl').scrollIntoView({block:'start'});
+};
+Act.tab = el => { LS[el.dataset.l].page=0; LS[el.dataset.l].tab = el.dataset.k; Bus.emit('rerender'); };
+Act.sort = el => { const id = LS.cur, st = LS[id], k = el.dataset.k; st.page=0; st.sort = st.sort && st.sort.k === k ? { k, dir: -st.sort.dir } : { k, dir: 1 }; redrawList(id); };
 Act['export-list'] = el => { const id = el.dataset.l, c = Lists[id](), rows = listRows(id); download(`${id}-${today()}.csv`, toCSV([c.cols.filter(x => x.v).map(x => x.h), ...rows.map(r => c.cols.filter(x => x.v).map(x => x.v(r)))]), 'text/csv'); toast('CSV exported'); };
 Act.del = async el => { const { c, id } = el.dataset; const rec0 = DB.find(c, id); if (rec0 && rec0.date && ['payments', 'expenses', 'adjustments', 'txns', 'journals'].includes(c) && isLocked(rec0.date)) return lockWarn(); if (c === 'banks' && DB.d.banks.length <= 1) return toast('Keep at least one bank / cash account', 'err'); if (await confirmDlg('This will permanently delete the record.')) { DB.remove(c, id); toast('Deleted'); } };
 function listPage(id) { LS.cur = id; return listShell(id); }

@@ -11,7 +11,8 @@ const addDays = (s, n) => { const d = D(s); d.setDate(d.getDate() + n); return y
 const addMonths = (s, n) => { const d = D(s), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return ymd(d); };
 const monthKey = s => s.slice(0, 7);
 const daysBetween = (a, b) => Math.round((D(b) - D(a)) / 864e5);
-const fmtDate = s => s ? D(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const fmtDate = s => !s ? '—' : Number.isFinite(+D(s)) ? dateFormat.format(D(s)) : 'Invalid Date';
 const monthLabel = k => D(k + '-01').toLocaleDateString('en-US', { month: 'short' });
 const monthLong = k => D(k + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -22,9 +23,13 @@ const lastMonths = (n, from = new Date()) => { const o = []; for (let i = n - 1;
 
 const CURRENCIES = { INR: ['₹', 'en-IN'], USD: ['$', 'en-US'], EUR: ['€', 'de-DE'], GBP: ['£', 'en-GB'], AED: ['AED', 'en-AE'], AUD: ['A$', 'en-AU'], CAD: ['C$', 'en-CA'], SGD: ['S$', 'en-SG'], JPY: ['¥', 'ja-JP'] };
 const curOf = c => c || (DB.state && DB.ws ? DB.ws.currency : 'INR');
+const moneyFormats = new Map();
 function money(n, cur) {
   cur = curOf(cur);
-  try { return new Intl.NumberFormat((CURRENCIES[cur] || [0, 'en-US'])[1], { style: 'currency', currency: cur, maximumFractionDigits: cur === 'JPY' ? 0 : 2 }).format(n || 0); }
+  try {
+    if (!moneyFormats.has(cur)) moneyFormats.set(cur, new Intl.NumberFormat((CURRENCIES[cur] || [0, 'en-US'])[1], { style: 'currency', currency: cur, maximumFractionDigits: cur === 'JPY' ? 0 : 2 }));
+    return moneyFormats.get(cur).format(n || 0);
+  }
   catch (e) { return (n || 0).toFixed(2); }
 }
 function compact(n, cur) {
@@ -82,7 +87,30 @@ function docTotals(doc) {
 const CREDIT_COLS = ['creditnotes', 'vendorcredits'];
 const creditsAppliedTo = id => sum(CREDIT_COLS.flatMap(c => DB.d[c]).filter(cn => cn.status !== 'draft' && cn.status !== 'void'), cn => sum((cn.applied || []).filter(a => a.docId === id), a => a.amount));
 const appliedAmount = p => p.reversesAllocation ? -p.amount : p.amount;
-const paidOf = id => r2(sum(DB.d.payments.filter(p => p.docId === id), appliedAmount) + creditsAppliedTo(id));
+// Only share calculations during a synchronous render. Edits and workspace
+// changes must never inherit totals from an earlier screen.
+let renderTotals;
+function withRenderTotals(render) {
+  if (renderTotals) return render();
+  renderTotals = {};
+  try { return render(); } finally { renderTotals = undefined; }
+}
+function paidOf(id) {
+  if (!renderTotals) return r2(sum(DB.d.payments.filter(p => p.docId === id), appliedAmount) + creditsAppliedTo(id));
+  if (!renderTotals.paid) {
+    const paid = new Map(), credits = new Map();
+    for (const p of DB.d.payments) paid.set(p.docId,(paid.get(p.docId)||0)+appliedAmount(p));
+    for (const col of CREDIT_COLS) for (const note of DB.d[col]) {
+      if (['draft','void'].includes(note.status)) continue;
+      const amounts = new Map();
+      for (const a of note.applied || []) amounts.set(a.docId,(amounts.get(a.docId)||0)+(+a.amount||0));
+      for (const [key,n] of amounts) credits.set(key,(credits.get(key)||0)+n);
+    }
+    renderTotals.paid=paid;
+    renderTotals.credits=credits;
+  }
+  return r2((renderTotals.paid.get(id)||0)+(renderTotals.credits.get(id)||0));
+}
 /** remaining credit on a credit note / vendor credit (refunds are payments with docId = the credit note) */
 const creditBalance = cn => r2(docTotals(cn).total - sum(DB.d.payments.filter(p => p.docId === cn.id), p => p.amount) - sum(cn.applied || [], a => a.amount));
 const NON_POSTING = ['quote', 'salesorder', 'challan', 'purchaseorder'];

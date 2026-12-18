@@ -119,7 +119,7 @@ function formDrawer({ title, fields, values = {}, onSave, saveLabel = 'Save', wi
 /* ---------- tables ---------- */
 function table(cols, rows, { empty = 'Nothing here yet', icon = 'file', foot = '', onclick = '' } = {}) {
   if (!rows.length) return `<div class="empty"><div class="big">${ic(icon, 34)}</div><h3>${empty}</h3><p>Records you add will show up here.</p></div>`;
-  return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th class="${c.r ? 'r' : ''} ${c.sort ? 'sortable' : ''}" ${c.sort ? `data-act="sort" data-k="${c.sort}"` : ''}>${c.h}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr class="${onclick ? 'click' : ''}" style="--i:${Math.min(i, 30)}" ${onclick ? `data-act="${onclick}" data-id="${r.id}"` : ''}>${cols.map(c => `<td class="${c.r ? 'r num' : ''}">${c.f(r)}</td>`).join('')}</tr>`).join('')}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ''}</table></div>`;
+  return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th class="${c.r ? 'r' : ''} ${c.sort ? 'sortable' : ''}" ${c.sort ? `data-act="sort" data-k="${c.sort}"` : ''}>${c.h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr class="${onclick ? 'click' : ''}" ${onclick ? `data-act="${onclick}" data-id="${r.id}"` : ''}>${cols.map(c => `<td class="${c.r ? 'r num' : ''}">${c.f(r)}</td>`).join('')}</tr>`).join('')}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ''}</table></div>`;
 }
 const badge = (s, label) => `<span class="badge ${s}">${esc(label || s)}</span>`;
 const avatar = (name, s = 34) => `<div class="avatar" style="background:${hue(name)};width:${s}px;height:${s}px">${esc(initials(name))}</div>`;
@@ -172,15 +172,14 @@ function spark(data, color = 'var(--accent)', w = 90, h = 28) {
 }
 
 /* ---------- effects ---------- */
-function animateCounters(root = document) {
-  $$('[data-count]', root).forEach(el => {
-    if (el.dataset.fmt === 'text') return; const target = +el.dataset.count || 0, fmt = el.dataset.fmt, t0 = performance.now(), dur = 1000;
-    const show = v => el.textContent = fmt === 'money' ? money(v) : fmt === 'pct' ? pct(v) : fmt === 'comp' ? compact(v) : Math.round(v).toLocaleString('en-IN');
-    const step = t => { const p = Math.min(Math.max((t - t0) / dur, 0), 1); show(target * (1 - Math.pow(2, -10 * p))); if (p < 1) requestAnimationFrame(step); else show(target); };
-    requestAnimationFrame(step);
-  });
+function formatCounters(root) {
+  for (const el of $$('[data-count]', root)) {
+    const fmt = el.dataset.fmt, value = Number(el.dataset.count) || 0;
+    if (fmt === 'text') continue;
+    el.textContent = fmt === 'money' ? money(value) : fmt === 'pct' ? pct(value) :
+      fmt === 'comp' ? compact(value) : Math.round(value).toLocaleString('en-IN');
+  }
 }
-function stagger(root) { $$('.stagger', root).forEach(s => [...s.children].forEach((c, i) => c.style.setProperty('--i', i))); }
 document.addEventListener('mousedown', e => {
   const b = e.target.closest('.btn'); if (!b) return; const r = b.getBoundingClientRect(), s = document.createElement('span'), d = Math.max(r.width, r.height);
   s.className = 'ripple'; s.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`; b.appendChild(s); setTimeout(() => s.remove(), 600);

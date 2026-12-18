@@ -76,7 +76,8 @@ Act['fix-bank'] = el => {
   DB.update(el.dataset.col, el.dataset.id, { [el.dataset.field]: sel.value });
 };
 let lastSig = '';
-function renderView(keep) {
+function renderView(keep) { return withRenderTotals(() => drawView(keep)); }
+function drawView(keep) {
   const r = curRoute = parseHash(), name = ALIAS[r.sec] && !Pages[r.sec] ? ALIAS[r.sec] : r.sec, view = $('#view'), sig = r.sec + '/' + r.args.join('/');
   if (!(Object.values(DOC).some(d => d.route === r.sec) && (r.args[0] === 'new' || r.args[1] === 'edit'))) ED = null;
   if (!(['customers', 'vendors'].includes(r.sec) && (r.args[0] === 'new' || r.args[1] === 'edit'))) CE = null;
@@ -89,7 +90,7 @@ function renderView(keep) {
   if (issues.length) html = unpostedCard(issues) + html;
   const same = keep && sig === lastSig; lastSig = sig;
   view.classList.toggle('noanim', !!same); view.innerHTML = html;
-  stagger(view); if (!same) { animateCounters(view); window.scrollTo(0, 0); Attach.pending = same ? Attach.pending : (CE || ED ? Attach.pending : []); } else window.scrollTo(0, sy);
+  formatCounters(view); if (!same) { window.scrollTo(0, 0); Attach.pending = same ? Attach.pending : (CE || ED ? Attach.pending : []); } else window.scrollTo(0, sy);
   AfterRender.forEach(f => { try { f(); } catch (e) { console.error(e); } });
   renderSide(); document.body.classList.remove('nav-open');
 }
@@ -114,7 +115,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.search) { LS[el.dataset.search].q = el.value; redrawList(el.dataset.search); return; }
+  if (el.dataset.search) { LS[el.dataset.search].page = 0; LS[el.dataset.search].q = el.value; redrawList(el.dataset.search); return; }
   if (el.dataset.b || el.dataset.l || el.dataset.tag) onEditorInput(el); else if (el.dataset.j) onJournalInput(el); else if (el.dataset.c) onContactInput(el);
 });
 document.addEventListener('change', e => { const el = e.target; if (el.dataset.rp) { RP[el.dataset.rp] = el.value; RP.preset = ''; renderView(true); } });
@@ -174,13 +175,13 @@ function welcome(done) {
 }
 
 function start() {
-  DB.flush(); renderTop(); curRoute = parseHash(); renderSide(); renderView();
-  if (!location.hash) location.hash = '#/dashboard';
+  DB.flush(); if (!location.hash) history.replaceState(null, '', '#/dashboard');
+  renderTop(); renderView();
   // multi-device freshness: when you return to the tab, pull the latest server state (if nothing is unsaved)
   let last = Date.now();
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden || DB.dirty || Overlay.stack.length || ED || Date.now() - last < 30000) return; last = Date.now();
-    try { await DB.reloadWorkspace(DB.ws.id); renderView(true); renderSide(); } catch (e) { /* offline: ignore */ }
+    try { await DB.reloadWorkspace(DB.ws.id); renderView(true); } catch (e) { /* offline: ignore */ }
   });
 }
 async function load() {
