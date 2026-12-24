@@ -1,0 +1,57 @@
+#print-surface{display:none}
+.book-sheet{color-scheme:light;color:#18334b;background:white;font:13px/1.45 "Segoe UI",Arial,sans-serif;overflow-wrap:anywhere;text-align:left}
+#paper.book-sheet{padding:clamp(15px,3vw,36px);border-radius:14px;min-width:0;align-self:start}
+.book-sheet header,.book-sheet footer,.book-sheet .amounts>div{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.book-sheet header{padding-bottom:12px;border-bottom:3px solid #138783;text-align:right;break-inside:avoid}
+.book-sheet header img{width:36%;max-width:185px;height:auto}
+.book-sheet header img.compact{width:96px}
+.book-sheet h1{font:700 25px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:-.6px;text-transform:uppercase;margin:0 0 6px;color:#103968}
+.book-sheet em,.book-sheet small,.book-sheet h4{font:700 10px/1.45 "Segoe UI",Arial,sans-serif;letter-spacing:.7px;text-transform:uppercase;color:#096e71;display:block}
+.book-sheet em{margin-top:4px}
+.book-sheet section,.book-sheet p{white-space:pre-line;margin:6px 0}
+.book-sheet section>b{font-size:15px}
+.book-sheet .parties,.book-sheet .summary{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin:12px 0}
+.book-sheet .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;background:#eef6f8;padding:14px;border-left:3px solid #108783;margin:12px 0}
+.book-sheet table{width:100%;border-collapse:collapse;margin:16px 0;font-size:12px;table-layout:auto;white-space:normal}
+.book-sheet table :is(td,th){text-align:left;white-space:normal;padding:9px 5px;border:0;border-bottom:1px solid #d2e1e6;background:transparent;color:#173956;vertical-align:top;font-variant-numeric:tabular-nums}
+.book-sheet table th{background:#103968;color:white;font-size:11px;text-transform:none;letter-spacing:0}
+.book-sheet tr:nth-child(even) td{background:#f5f9fa}
+.book-sheet table .r,.book-sheet table.items :is(td,th):nth-child(n+3),.book-sheet table :is(td,th):last-child{text-align:right}
+.book-sheet .items :is(th,td):nth-child(2){width:26%}
+.book-sheet .items :is(th,td):nth-child(4),.book-sheet .items :is(th,td):last-child{width:18%}
+.book-sheet .items td:nth-child(2){font-weight:600;white-space:pre-line}
+.book-sheet .items small{font-size:9px}
+.book-sheet .amounts>div{padding:5px 8px}
+.book-sheet .amounts .grand,.book-sheet table tr.tot td,.book-sheet table tr.sec td{background:#e5f3f2;color:#095e64;font-weight:700}
+.book-sheet .amounts .grand{font-size:15px;margin-top:6px;padding:10px}
+.book-sheet .due{color:#123969;font-weight:700}
+.book-sheet .review{color:#774008;background:#fff5dc;padding:9px;font-size:11px}
+.book-sheet footer{margin-top:30px;padding-top:14px;border-top:1px solid #b7d3d7;font-size:11px;color:#48607c}
+.book-sheet .signature{border-top:1px solid #56758d;min-width:145px;margin-top:26px;text-align:center;padding-top:6px}
+.book-sheet .received{margin-top:40px}
+.book-sheet footer,.book-sheet tr,.book-sheet .amounts,.book-sheet .facts>div,.book-sheet .received{break-inside:avoid}
+.book-sheet thead{display:table-header-group}
+@media screen and (max-width:780px){
+ #paper.book-sheet{overflow:auto}
+ .book-sheet .parties,.book-sheet .summary{grid-template-columns:1fr;gap:4px}
+ .book-sheet .facts{grid-template-columns:1fr 1fr}
+ .book-sheet h1{font-size:19px}
+}
+@media print{
+ @page{size:A4;margin:14mm 13mm 16mm}
+ :root,html,body{background:white!important;height:auto!important;overflow:visible!important;margin:0!important;padding:0!important;color-scheme:light!important}
+ body:has(#print-surface)>:not(#print-surface){display:none!important}
+ #print-surface,#print-surface *{visibility:visible!important;animation:none!important;transition:none!important;box-shadow:none!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ #print-surface{display:block!important;width:100%;font-size:10pt}
+ #print-surface table{display:table;overflow:visible;max-width:100%;font-size:9pt}
+ #print-surface table th{position:static}
+ #print-surface table tr{transform:none;opacity:1}
+ #print-surface table .bad{color:#933!important}
+ #print-surface table .good{color:#096653!important}
+ #print-surface table .muted{color:#45546a!important}
+ body:not(:has(#print-surface)) #paper,body:not(:has(#print-surface)) #paper *{visibility:visible}
+ body:not(:has(#print-surface)) #paper{position:absolute;top:0;left:0;width:100%}
+}
+
+.dr-f:has(#payment-pdf){flex-wrap:wrap}
+.book-sheet table td[colspan]{text-align:left!important}

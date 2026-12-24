@@ -23,11 +23,11 @@ const ALIAS = { contact: 'customers', timesheet: 'timesheet' };
 let curRoute = { sec: '', args: [] };
 
 function parseHash() { const h = location.hash.replace(/^#\/?/, ''), [p] = h.split('?'), parts = p.split('/').filter(Boolean); return { sec: parts[0] || 'dashboard', args: parts.slice(1) }; }
-function applyPrefs() { const r = document.documentElement, p = DB.state ? DB.prefs : JSON.parse(lsGet(PREF_KEY) || '{}'); r.dataset.theme = p.theme || 'dark'; r.dataset.accent = p.accent || 'violet'; }
+function applyPrefs() { const r = document.documentElement, p = DB.state ? DB.prefs : JSON.parse(lsGet(PREF_KEY) || '{}'); r.dataset.theme = p.theme || 'light'; r.dataset.accent = p.accent || 'teal'; }
 
 function renderSide() {
   const ws = DB.ws, over = DB.d.invoices.filter(i => docStatus(i) === 'overdue').length, sec = curRoute.sec === 'contact' ? ((DB.find('contacts', curRoute.args[0]) || {}).type === 'vendor' ? 'vendors' : 'customers') : curRoute.sec;
-  $('#side').innerHTML = `<div class="brand"><div class="logo">A</div><div>Aasiom Books<small>Accounting</small></div></div>
+  $('#side').innerHTML = `<div class="brand"><img class="company-mark" src="assets/aasiom-horizontal.png" alt="AASIOM Technologies"><strong>Books</strong></div>
   <div class="ws-switch" data-act="ws-menu"><div class="ws-dot" style="background:${ws.color}">${esc(initials(ws.name))}</div><div style="min-width:0"><b>${esc(ws.name)}</b><span>${ws.kind} · ${ws.currency}</span></div><span style="margin-left:auto;color:var(--muted)">${ic('chevD', 16)}</span></div>
   <nav>${NAV.map(n => {
     if (n.sep) return `<div class="nav-g">${n.sep}</div>`;
@@ -39,7 +39,7 @@ function renderSide() {
 }
 function renderTop() {
   const t = DB.ws.timer, p = t && DB.find('projects', t.projectId);
-  $('#top').innerHTML = `<button class="icon-btn menu-btn" data-act="menu">${ic('menu')}</button><div class="search-btn" data-act="palette">${ic('search', 17)}<span class="lbl">Search or jump to…</span><span class="kbd">Ctrl K</span></div><div class="top-sp"></div><div class="sync-chip ${Sync.status}" id="sync-chip" title="Changes are saved to the server automatically"><i></i><span>${SYNC_LABEL[Sync.status]}</span></div>
+  $('#top').innerHTML = `<button class="icon-btn menu-btn" data-act="menu">${ic('menu')}</button><img class="mobile-mark" src="assets/aasiom-compact.png" alt="AASIOM Books"><div class="search-btn" data-act="palette">${ic('search', 17)}<span class="lbl">Search or jump to…</span><span class="kbd">Ctrl K</span></div><div class="top-sp"></div><div class="sync-chip ${Sync.status}" id="sync-chip" title="Changes are saved to the server automatically"><i></i><span>${SYNC_LABEL[Sync.status]}</span></div>
   ${t ? `<div class="timer-chip" data-act="timer-stop" title="Stop timer — ${esc(p ? p.name : '')}"><i></i><span id="timer-txt">00:00:00</span>${ic('stop', 14)}</div>` : ''}
   <button class="icon-btn" data-act="quick" title="Quick create">${ic('plus')}</button><button class="icon-btn" data-act="toggle-theme" title="Toggle theme">${ic(DB.prefs.theme === 'dark' ? 'sun' : 'moon')}</button>`;
   tickTimer();
@@ -161,7 +161,7 @@ function lockScreen(done) {
 }
 function welcome(done) {
   const el = document.createElement('div'); el.className = 'full';
-  el.innerHTML = `<div class="welcome"><div class="logo">A</div><h1>Aasiom Books</h1><p class="muted" style="font-size:16px;margin-top:6px">Your personal accounting suite — invoices, expenses, banking, projects &amp; reports.</p>
+  el.innerHTML = `<div class="welcome"><img class="company-mark" src="assets/aasiom-horizontal.png" alt="AASIOM Technologies"><h1>Books</h1><p class="muted" style="font-size:16px;margin-top:6px">Your personal accounting suite — invoices, expenses, banking, projects &amp; reports.</p>
   <div class="card"><div class="form-g"><label class="fld s2"><span>Name your first workspace</span><input id="w-name" value="My Business" autofocus></label><label class="fld"><span>Currency</span><select id="w-cur">${opts(Object.keys(CURRENCIES), 'INR')}</select></label><label class="fld"><span>Type</span><select id="w-kind">${opts([['business', 'Business'], ['freelance', 'Freelance'], ['personal', 'Personal finance']], 'business')}</select></label></div>
   <div class="row mt"><button class="btn primary sp" id="w-demo">${ic('sparkles')} Start with sample data</button><button class="btn sp" id="w-empty">Start empty</button></div></div><p class="muted sm mt">You can create more workspaces later — one per business or project.</p><button class="btn mt" data-act="shared-books">Shared companies &amp; invitations</button></div>`;
   document.body.appendChild(el);

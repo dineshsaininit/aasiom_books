@@ -75,7 +75,7 @@ const DB = {
   state: null, _led: null, _acc: null,
   /** called once after sign-in with the /bootstrap payload */
   init({ user, workspaces }) {
-    const prefs = Object.assign({ theme: 'dark', accent: 'violet', pin: '' }, JSON.parse(lsGet(PREF_KEY) || '{}'));
+    const prefs = Object.assign({ theme: 'light', accent: 'teal', pin: '' }, JSON.parse(lsGet(PREF_KEY) || '{}'));
     for (const w of workspaces) { normaliseSettings(w); w.timer = w.timer || null; for (const c of COLS) w.data[c] = w.data[c] || []; Sync.adopt(w); }
     const cur = lsGet(CUR_KEY);
     this.state = { user, workspaces, current: (workspaces.find((w) => w.id === cur) || workspaces[0] || {}).id || null, prefs };

@@ -6,7 +6,7 @@ async function authScreen(onDone) {
   const el = document.createElement('div'); el.className = 'full';
   let mode = 'login';
   const draw = () => {
-    el.innerHTML = `<div class="welcome" style="width:min(430px,100%)"><div class="logo">A</div><h1>Aasiom Books</h1>
+    el.innerHTML = `<div class="welcome" style="width:min(430px,100%)"><img class="company-mark" src="assets/aasiom-horizontal.png" alt="AASIOM Technologies"><h1>Books</h1>
     <p class="muted" style="margin-top:6px">${mode === 'login' ? 'Sign in to your books' : 'Create your account'}</p>
     <form class="card" id="auth-form" autocomplete="on"><div class="form-g" style="grid-template-columns:1fr">
       ${mode === 'register' ? `<label class="fld"><span>Your name</span><input name="name" autocomplete="name" required></label>` : ''}

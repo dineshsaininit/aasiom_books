@@ -202,5 +202,10 @@ Pages.contact = id => {
   ${c.remarks ? `<div class="card mt page-in"><h3>Remarks</h3><p class="muted" style="white-space:pre-line">${esc(c.remarks)}</p></div>` : ''}
   <div class="card mt page-in"><h3>${ic('file')} Documents</h3>${Attach.box(c.type, id, { live: true })}</div></div>
   <div><div class="card page-in"><h3>Transactions</h3>${table([{ h: 'Date', f: x => fmtDate(x.date) }, { h: 'Type', f: x => `<span class="muted">${DOC[x._k].label}</span>` }, { h: 'No.', f: x => `<a href="#/${DOC[x._k].route}/${x.id}"><b>${esc(x.number)}</b></a>` }, { h: 'Status', f: x => badge(docStatus(x, x._k)) }, { h: 'Amount', r: 1, f: x => money(docTotals(x).total, x.currency) }], txs, { empty: 'No transactions yet', icon: 'receipt' })}</div>
-  <div class="card mt page-in"><h3>Statement <span class="sp"></span><span class="sm muted">${isC ? 'Receivable' : 'Payable'} ledger</span></h3>${table([{ h: 'Date', f: s => fmtDate(s.d) }, { h: 'Details', f: s => esc(s.t) }, { h: 'Debit', r: 1, f: s => s.dr ? money(s.dr) : '' }, { h: 'Credit', r: 1, f: s => s.cr ? money(s.cr) : '' }, { h: 'Balance', r: 1, f: s => `<b>${money(s.bal)}</b>` }], stmt, { empty: 'No ledger activity', icon: 'book' })}</div></div></div>`;
+  <div class="card mt page-in" id="contact-statement"><h3>Statement <button class="btn sm" data-act="print-statement" data-id="${esc(c.id)}">Print / PDF</button><span class="sp"></span><span class="sm muted">${isC ? 'Receivable' : 'Payable'} ledger</span></h3>${table([{ h: 'Date', f: s => fmtDate(s.d) }, { h: 'Details', f: s => esc(s.t) }, { h: 'Debit', r: 1, f: s => s.dr ? money(s.dr) : '' }, { h: 'Credit', r: 1, f: s => s.cr ? money(s.cr) : '' }, { h: 'Balance', r: 1, f: s => `<b>${money(s.bal)}</b>` }], stmt, { empty: 'No ledger activity', icon: 'book' })}</div></div></div>`;
+};
+
+Act['print-statement']=el=>{
+  const contact=DB.find('contacts',el.dataset.id);
+  BooksPrint.report($('#contact-statement'),contact.type==='vendor'?'Vendor statement':'Customer statement','All recorded activity',contact);
 };

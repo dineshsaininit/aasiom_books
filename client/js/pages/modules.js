@@ -173,7 +173,7 @@ Act['payment-record']=el=>{
   const reversible=activity.filter(x=>isAllocation(x) && !x.reversesAllocation && !activity.some(a=>a.reversesAllocation===x.id));
   const actions=reversible.map(x=>`<p class="mt"><button class="btn sm" data-reverse="${esc(x.id)}">Reverse ${esc(payDoc(x)?.number)} · ${money(x.amount)} · ${fmtDate(x.date)}</button></p>`).join('');
   const ov=drawer('Payment details',lines.map(line=>`<p>${esc(line)}</p>`).join('')+actions,{foot:`
-    <button class="btn" id="receipt">Download record</button>
+    <button class="btn primary" id="payment-pdf">Print / PDF</button><button class="btn" id="receipt">Text</button>
     ${p.advance && unusedAdvance(p)>0 ? '<button class="btn" id="return-funds">Refund</button><button class="btn primary" id="apply-funds">Apply balance</button>':''}`});
   ov.querySelectorAll('[data-reverse]').forEach(btn=>btn.onclick=async()=>{
     btn.disabled=true;
@@ -199,6 +199,7 @@ Act['payment-record']=el=>{
       }});
     $('[name=reason]',form).maxLength=250;
   });
+  $('#payment-pdf',ov).onclick=()=>BooksPrint.receipt(p);
   $('#receipt',ov).onclick=()=>download('payment-'+p.id+'.txt',lines.join('\r\n'));
   if($('#apply-funds',ov)){
     $('#apply-funds',ov).onclick=()=>{Overlay.close();allocatePayment(p.kind,p);};
