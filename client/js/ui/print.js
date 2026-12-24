@@ -8,7 +8,7 @@ const BooksPrint = (() => {
   const block = (title,html) => html ? `<section><h4>${text(title)}</h4>${html}</section>` : '';
   const state = code => code && GST_STATES[code] ? code+' · '+GST_STATES[code] : code;
   function header(title,number,status,compact=false) {
-    return `<header>${DB.S.brandMode==='plain'?'<b>'+text(DB.S.company||DB.ws.name)+'</b>':`<img class="${compact?'compact':''}" src="assets/aasiom-${compact?'compact':'horizontal'}.png" alt="AASIOM Technologies Pvt Ltd">`}
+    return `<header>${DB.S.brandMode==='plain'?'<b>'+text(DB.S.company||DB.ws.name)+'</b>':`<img class="${compact?'compact':''}" src="assets/mark-${compact?'compact':'wide'}.webp" alt="AASIOM Technologies Pvt Ltd">`}
       <div><h1>${text(title)}</h1><b>${text(number)}</b>${status?`<em>${text(status)}</em>`:''}</div></header>`;
   }
   function parties(c,label,taxId=DB.S.taxId,ship=''){

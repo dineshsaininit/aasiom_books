@@ -1,15 +1,41 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-accent="teal">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Aasiom Books — Personal Accounting</title>
-<link rel="icon" href="assets/aasiom-compact.png">
+<meta name="description" content="Invoices, expenses, banking and reports for your business.">
+<meta name="theme-color" content="#103968">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<script src="js/theme.js"></script>
+<!-- In production the server joins the stylesheets and the deferred scripts below into one file each, in this order. -->
 <link rel="stylesheet" href="css/styles.css">
 <link rel="stylesheet" media="screen" href="css/appearance.css">
+<link rel="stylesheet" media="screen" href="css/depth.css">
 <link rel="stylesheet" href="css/print.css">
+<script defer src="js/core/engine.js"></script>
+<script defer src="js/api/client.js"></script>
+<script defer src="js/core/store.js"></script>
+<script defer src="js/ui/ui.js"></script>
+<script defer src="js/ui/knot.js"></script>
+<script defer src="js/pages/operations.js"></script>
+<script defer src="js/ui/attach.js"></script>
+<script defer src="js/pages/documents.js"></script>
+<script defer src="js/pages/contacts.js"></script>
+<script defer src="js/pages/importer.js"></script>
+<script defer src="js/pages/modules.js"></script>
+<script defer src="js/pages/finance.js"></script>
+<script defer src="js/core/demo.js"></script>
+<script defer src="js/api/auth-screen.js"></script>
+<script defer src="js/ui/print.js"></script>
+<script defer src="js/ui/install.js"></script>
+<script defer src="js/app.js"></script>
 </head>
 <body>
+<div id="splash"><img src="assets/mark-wide.webp" alt="AASIOM Technologies" width="230" height="110" style="object-fit:contain;padding:10px"><i></i></div>
 <div class="bg"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
 <div id="app">
   <aside id="side"></aside>
@@ -17,20 +43,6 @@
   <div id="content"><header id="top"></header><main id="view"></main></div>
 </div>
 <div id="overlays"></div><div id="toasts"></div><div id="tip"></div><canvas id="confetti"></canvas>
-<script src="js/core/engine.js"></script>
-<script src="js/api/client.js"></script>
-<script src="js/core/store.js"></script>
-<script src="js/ui/ui.js"></script>
-<script src="js/pages/operations.js"></script>
-<script src="js/ui/attach.js"></script>
-<script src="js/pages/documents.js"></script>
-<script src="js/pages/contacts.js"></script>
-<script src="js/pages/importer.js"></script>
-<script src="js/pages/modules.js"></script>
-<script src="js/pages/finance.js"></script>
-<script src="js/core/demo.js"></script>
-<script src="js/api/auth-screen.js"></script>
-<script src="js/ui/print.js"></script>
-<script src="js/app.js"></script>
+<noscript>Aasiom Books needs JavaScript to run.</noscript>
 </body>
 </html>

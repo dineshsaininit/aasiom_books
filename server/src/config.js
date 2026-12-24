@@ -30,7 +30,8 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL || '',
   pgSsl: process.env.PGSSL === 'true',
   allowRegistration: isProduction ? process.env.ALLOW_REGISTRATION === 'true' : process.env.ALLOW_REGISTRATION !== 'false',
-  trustProxy: process.env.TRUST_PROXY === undefined ? 1 : process.env.TRUST_PROXY,
+  // a plain number is a hop count; Express would read the string "1" as an IP address and refuse to start
+  trustProxy: /^\d+$/.test(process.env.TRUST_PROXY ?? '1') ? Number(process.env.TRUST_PROXY ?? 1) : process.env.TRUST_PROXY,
   tokenTtl: isProduction ? '8h' : '30d',
   get jwtSecret() { return (this._s ||= loadSecret()); },
 };

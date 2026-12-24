@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "AASIOM Books",
+  "short_name": "Books",
+  "description": "Invoices, expenses, banking and reports for your business.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f7fa",
+  "theme_color": "#103968",
+  "lang": "en-IN",
+  "categories": ["business", "finance"],
+  "icons": [
+    { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "New invoice", "url": "/#/invoices/new" },
+    { "name": "Banking", "url": "/#/banking" },
+    { "name": "Reports", "url": "/#/reports" }
+  ]
+}

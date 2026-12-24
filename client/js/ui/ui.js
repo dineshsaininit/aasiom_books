@@ -80,7 +80,7 @@ function fld(f, v) {
   else inp = `<input name="${f.k}" type="${f.type === 'money' ? 'number' : f.type || 'text'}" ${f.type === 'money' || f.type === 'number' ? `step="${f.step || 'any'}"` : ''} value="${esc(val)}" placeholder="${esc(f.ph || '')}" ${f.req ? 'required' : ''}>`;
   return `<label class="fld ${cls}"><span>${f.label}${f.req ? ' *' : ''}</span>${inp}</label>`;
 }
-const formHTML = (fields, v = {}) => `<form class="form-g" onsubmit="return false">${fields.map(f => fld(f, v[f.k])).join('')}</form>`;
+const formHTML = (fields, v = {}) => `<form class="form-g">${fields.map(f => fld(f, v[f.k])).join('')}</form>`;
 function readForm(root, fields) {
   const o = {}, bad = [];
   for (const f of fields) {

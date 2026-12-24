@@ -27,7 +27,7 @@ function applyPrefs() { const r = document.documentElement, p = DB.state ? DB.pr
 
 function renderSide() {
   const ws = DB.ws, over = DB.d.invoices.filter(i => docStatus(i) === 'overdue').length, sec = curRoute.sec === 'contact' ? ((DB.find('contacts', curRoute.args[0]) || {}).type === 'vendor' ? 'vendors' : 'customers') : curRoute.sec;
-  $('#side').innerHTML = `<div class="brand"><img class="company-mark" src="assets/aasiom-horizontal.png" alt="AASIOM Technologies"><strong>Books</strong></div>
+  $('#side').innerHTML = `<div class="brand"><img class="company-mark" src="assets/mark-wide.webp" alt="AASIOM Technologies"><strong>Books</strong></div>
   <div class="ws-switch" data-act="ws-menu"><div class="ws-dot" style="background:${ws.color}">${esc(initials(ws.name))}</div><div style="min-width:0"><b>${esc(ws.name)}</b><span>${ws.kind} · ${ws.currency}</span></div><span style="margin-left:auto;color:var(--muted)">${ic('chevD', 16)}</span></div>
   <nav>${NAV.map(n => {
     if (n.sep) return `<div class="nav-g">${n.sep}</div>`;
@@ -39,7 +39,7 @@ function renderSide() {
 }
 function renderTop() {
   const t = DB.ws.timer, p = t && DB.find('projects', t.projectId);
-  $('#top').innerHTML = `<button class="icon-btn menu-btn" data-act="menu">${ic('menu')}</button><img class="mobile-mark" src="assets/aasiom-compact.png" alt="AASIOM Books"><div class="search-btn" data-act="palette">${ic('search', 17)}<span class="lbl">Search or jump to…</span><span class="kbd">Ctrl K</span></div><div class="top-sp"></div><div class="sync-chip ${Sync.status}" id="sync-chip" title="Changes are saved to the server automatically"><i></i><span>${SYNC_LABEL[Sync.status]}</span></div>
+  $('#top').innerHTML = `<button class="icon-btn menu-btn" data-act="menu">${ic('menu')}</button><img class="mobile-mark" src="assets/icon-192.png" alt="AASIOM Books"><div class="search-btn" data-act="palette">${ic('search', 17)}<span class="lbl">Search or jump to…</span><span class="kbd">Ctrl K</span></div><div class="top-sp"></div><div class="sync-chip ${Sync.status}" id="sync-chip" title="Changes are saved to the server automatically"><i></i><span>${SYNC_LABEL[Sync.status]}</span></div>
   ${t ? `<div class="timer-chip" data-act="timer-stop" title="Stop timer — ${esc(p ? p.name : '')}"><i></i><span id="timer-txt">00:00:00</span>${ic('stop', 14)}</div>` : ''}
   <button class="icon-btn" data-act="quick" title="Quick create">${ic('plus')}</button><button class="icon-btn" data-act="toggle-theme" title="Toggle theme">${ic(DB.prefs.theme === 'dark' ? 'sun' : 'moon')}</button>`;
   tickTimer();
@@ -123,6 +123,10 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
   else if (e.key === 'Escape' && Overlay.stack.length) Overlay.close();
 });
+Act.reload = () => location.reload();
+document.addEventListener('submit', e => e.preventDefault());   // every form is handled in script; none may navigate
+const hideSplash = () => { const s = $('#splash'); if (s) s.remove(); };
+AfterRender.push(Knot.mount);
 Act.menu = () => document.body.classList.toggle('nav-open');
 Act['toggle-theme'] = () => { DB.prefs.theme = DB.prefs.theme === 'dark' ? 'light' : 'dark'; DB.save(); applyPrefs(); renderTop(); };
 Act.quick = () => modal(`<h2>Quick create</h2><div class="grid g2 mt" style="gap:10px">${[['receipt', 'Invoice', 'go', 'invoices/new'], ['file', 'Bill', 'go', 'bills/new'], ['file', 'Quote', 'go', 'quotes/new'], ['wallet', 'Expense', 'q', 'new-expense'], ['users', 'Customer', 'go', 'customers/new'], ['store', 'Vendor', 'go', 'vendors/new'], ['list', 'Sales order', 'go', 'salesorders/new'], ['repeat', 'Credit note', 'go', 'creditnotes/new'], ['coin', 'Payment', 'q', 'rec-pay'], ['clock', 'Log time', 'q', 'log-time'], ['bank', 'Bank entry', 'q', 'new-txn']].map(([i, l, t, v]) => `<div class="card hov" style="cursor:pointer;padding:14px" data-act="quick-do" data-t="${t}" data-v="${v}"><div class="row">${ic(i, 20)}<b>${l}</b></div></div>`).join('')}</div>`);
@@ -151,7 +155,8 @@ function openPalette() {
 
 /* ---------- lock + welcome ---------- */
 function lockScreen(done) {
-  const el = document.createElement('div'); el.className = 'full'; let pin = '';
+  if ($('#lock')) return; hideSplash();
+  const el = document.createElement('div'); el.className = 'full'; el.id = 'lock'; let pin = '';
   el.innerHTML = `<div class="welcome" style="width:300px"><div class="logo">${ic('lock', 30)}</div><h2>Aasiom Books</h2><p class="muted">Enter your PIN</p><div class="pin-dots">${'<i></i>'.repeat(4)}</div><div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, '⌫'].map(k => k === '' ? '<span></span>' : `<button data-k="${k}">${k}</button>`).join('')}</div></div>`;
   document.body.appendChild(el);
   const upd = () => $$('.pin-dots i', el).forEach((d, i) => d.classList.toggle('f', i < pin.length));
@@ -160,11 +165,13 @@ function lockScreen(done) {
   document.addEventListener('keydown', function h(e) { if (!el.isConnected) return document.removeEventListener('keydown', h); if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); });
 }
 function welcome(done) {
+  hideSplash();
   const el = document.createElement('div'); el.className = 'full';
-  el.innerHTML = `<div class="welcome"><img class="company-mark" src="assets/aasiom-horizontal.png" alt="AASIOM Technologies"><h1>Books</h1><p class="muted" style="font-size:16px;margin-top:6px">Your personal accounting suite — invoices, expenses, banking, projects &amp; reports.</p>
+  el.innerHTML = `<div class="welcome">${Knot.html()}<h1>AASIOM Books</h1><p class="muted" style="font-size:16px;margin-top:6px">Your personal accounting suite — invoices, expenses, banking, projects &amp; reports.</p>
   <div class="card"><div class="form-g"><label class="fld s2"><span>Name your first workspace</span><input id="w-name" value="My Business" autofocus></label><label class="fld"><span>Currency</span><select id="w-cur">${opts(Object.keys(CURRENCIES), 'INR')}</select></label><label class="fld"><span>Type</span><select id="w-kind">${opts([['business', 'Business'], ['freelance', 'Freelance'], ['personal', 'Personal finance']], 'business')}</select></label></div>
   <div class="row mt"><button class="btn primary sp" id="w-demo">${ic('sparkles')} Start with sample data</button><button class="btn sp" id="w-empty">Start empty</button></div></div><p class="muted sm mt">You can create more workspaces later — one per business or project.</p><button class="btn mt" data-act="shared-books">Shared companies &amp; invitations</button></div>`;
   document.body.appendChild(el);
+  Knot.mount();
   if (API.production) {
     $('#w-demo', el).hidden = true;
     $('#w-demo', el).style.display = 'none';
@@ -176,7 +183,13 @@ function welcome(done) {
 
 function start() {
   DB.flush(); if (!location.hash) history.replaceState(null, '', '#/dashboard');
-  renderTop(); renderView();
+  renderTop(); renderView(); hideSplash();
+  // with a PIN set, lock again when the app comes back after five minutes in the background
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (DB.prefs.pin && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) { sessionStorage.removeItem('unlocked'); lockScreen(() => { }); }
+  });
   // multi-device freshness: when you return to the tab, pull the latest server state (if nothing is unsaved)
   let last = Date.now();
   document.addEventListener('visibilitychange', async () => {
@@ -188,7 +201,7 @@ async function load() {
   try { API.production = (await API.get('/config')).production; DB.init(await API.get('/bootstrap')); }
   catch (e) {
     if (e.status === 401) { API.token = null; return authScreen(load); }
-    document.body.insertAdjacentHTML('beforeend', `<div class="full"><div class="welcome"><div class="logo">!</div><h2>Cannot reach the server</h2><p class="muted">${esc(e.message)}</p><button class="btn primary mt" onclick="location.reload()">Retry</button></div></div>`); return;
+    hideSplash(); document.body.insertAdjacentHTML('beforeend', `<div class="full"><div class="welcome"><div class="logo">!</div><h2>Cannot reach the server</h2><p class="muted">${esc(e.message)}</p><button class="btn primary mt" data-act="reload">Retry</button></div></div>`); return;
   }
   applyPrefs();
   const run = () => DB.state.workspaces.length ? start() : welcome(start);

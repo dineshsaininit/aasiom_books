@@ -11,11 +11,19 @@ Multi-user, multi-workspace, real double-entry ledger, server-side persistence.
 npm install
 npm start            # http://localhost:3000
 npm run dev          # auto-restart on change
-npm test             # 13 API integration tests
+npm test             # API, ledger and production front-end tests (needs TEST_DATABASE_URL, see above)
 ```
 Requires **Node 22+** and **PostgreSQL 17** (set `DATABASE_URL`; the schema is applied automatically on start).
 Create your account on the first screen. After you've signed up, set `ALLOW_REGISTRATION=false` to close sign-ups.
-Config lives in env vars — see [.env.example](.env.example). Docker: `docker build -t aasiom . && docker run -p 3000:3000 -v aasiom-data:/app/server/data aasiom`.
+Config lives in env vars — see [.env.example](.env.example). `npm start` and `npm run dev` read a local `.env` file when there is one. For Docker use `docker-compose.yml` (local) or `compose.release.yml` (server).
+
+## Speed, 3D and the installable app
+
+* **One request each for script and style.** With `NODE_ENV=production` the server joins the files listed in `client/index.html` into one hashed script and one hashed stylesheet, compresses them and lets browsers keep them. There is no build step. Development serves the separate files. To add a script, add a `<script defer>` line to `client/index.html`.
+* **Installable on PC and phone.** `client/manifest.webmanifest` and `client/sw.js` make the site installable (Chrome or Edge on a computer or Android, Safari's Add to Home Screen on iPhone). This needs HTTPS. Only the app's own files are cached. Books, accounts and attachments are never stored by the service worker, so signing in and working need a connection.
+* **Updates.** After a deployment, open apps show "A new version of Books is ready" and change only when the person chooses.
+* **3D brand mark.** `client/js/ui/knot.js` draws the AASIOM knot in plain WebGL, without a 3D library. It stops when idle, hidden or off screen, and shows a still picture with reduced motion, data saver or no WebGL. Charts stay flat on purpose, because 3D charts misstate amounts.
+* **App lock.** With a PIN set, the app locks on reload and after five minutes in the background. The PIN hides the screen on a shared device. It is not a replacement for signing out.
 
 ## Folder structure
 
